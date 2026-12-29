@@ -195,11 +195,11 @@ To restore, stop the website, remove the old `data` folder, and copy what is in 
 
 Known gaps in the drawing: maps have no street background, forecasts use an own calculation and can differ from Desktop by some percent, anomalies are left out, text that Microsoft's analysis writes in a smart narrative is replaced by a note, and bookmarks do not change filters.
 
+Not tried yet: a private GitHub repository on github.com (the tests use a stand-in for it), and custom visuals in Firefox and Safari.
+
 ## Security
 
 Compare a report that uses row-level security with "View as" in Power BI Desktop before you share it. See [SECURITY.md](SECURITY.md) for how to report a problem.
-
-Not tried yet: a private GitHub repository on github.com (the tests use a stand-in for it), and custom visuals in Firefox and Safari.
 
 ## How it works
 
