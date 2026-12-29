@@ -1,0 +1,252 @@
+// The drawing rules, checked against values read from pictures of Power BI Desktop, and the choices of slicers.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { conditions, filtersDax } from '../src/server/query.mjs';
+import { readChoice, subtotals } from '../src/server/definition.mjs';
+import { airOf, apart, dateTicks, forecastOf, isLow, niceRange, placeLabel, sideward, statistic, telling, ticksIn, trendOf, unitOf, upward } from '../src/visuals/axis.js';
+import { branches, day, dayEnd, dayStart, dayText, period, toggle } from '../src/visuals/choice.js';
+import { display, fill, hues, pick, pictureIn, resource, shorten, takesTurns, wordless, wrap } from '../src/visuals/style.js';
+import { barOf, best, layout, open, remove, resolve, split, start, swap } from '../src/visuals/tree.js';
+
+test('an axis ends and steps where Desktop ends and steps', () => {
+  // [lowest and highest value, length in pixels, upright?, range in Desktop, values shown in Desktop]
+  for (const [data, length, up, range, shown] of [
+    [[2820848, 4865804], 201, true, [2.5e6, 5e6]],                                    // a line far from zero does not start at zero
+    [[0.1041111, 0.234792], 180, true, [0.1, 0.24]],
+    [[33.71439, 53.08242], 192, true, [30, 55]],
+    [[208, 235], 131, true, [200, 240]],
+    [[0, 57e6], 81, true, [0, 60e6], [0, 50e6]],
+    [[0, 6.2e6], 81, true, [0, 8e6], [0, 5e6]],
+    [[0, 64.28e6], 265, false, [0, 80e6], [0, 50e6]],
+    [[0, 48], 388, true, [0, 50], [0, 10, 20, 30, 40, 50]],
+    [[1.31, 8.26], 580, false, [1, 9], [2, 4, 6, 8]],
+    [[17, 91], 455, false, [0, 100], [0, 50, 100]],
+    [[0.936, 0.993], 142, true, [0.92, 1], [0.95, 1]],
+    [[1.19, 7.7], 860, false, [1, 8], [1, 2, 3, 4, 5, 6, 7, 8]],
+  ]) {
+    const most = (up ? upward : sideward)(length), got = niceRange(data, most);
+    assert.deepEqual(got, range);
+    if (shown) assert.deepEqual(ticksIn(got, most), shown);
+  }
+  assert.deepEqual(niceRange([5, 5], 3), [5, 5]);
+});
+
+test('labels never cover each other', () => {
+  const taken = [], size = { width: 30, height: 10 }, room = { top: 0 };
+  assert.deepEqual(placeLabel(taken, [{ x: 50, y: 50 }], size, room), { x: 50, y: 50 });
+  assert.deepEqual(placeLabel(taken, [{ x: 60, y: 55 }, { x: 60, y: 80 }], size, room), { x: 60, y: 80 }, 'the second place, when the first is taken');
+  assert.equal(placeLabel(taken, [{ x: 55, y: 52 }], size, room), null, 'left out when nothing is free');
+  assert.equal(placeLabel(taken, [{ x: 200, y: 4 }], size, room), null, 'not over the edge');
+});
+
+test('a line label stands below a low point', () => {
+  assert.equal(isLow(4.5, 4.3, 4.6), true);
+  assert.equal(isLow(undefined, 4.1, 4.9), true, 'the first point, when the line goes up');
+  assert.equal(isLow(3.8, 3.9, null), false, 'the last point, when the line went up');
+  assert.equal(isLow(4.3, 4.6, 3.5), false);
+  assert.equal(isLow(2, 2, 2), false, 'a flat line');
+});
+
+test('the values of an axis share one unit', () => {
+  assert.equal(unitOf([0, 5e5, 1e6]).unit, 1e6);
+  assert.equal(unitOf([0, 2e4, 4e4]).unit, 1e3);
+  assert.equal(unitOf([0, 50, 100]).unit, 1);
+  assert.equal(unitOf([]).unit, 1);
+});
+
+test('dates on an axis', () => {
+  const years = dateTicks([Date.UTC(2015, 0), Date.UTC(2025, 0)], 5);
+  assert.deepEqual(years.ticks.map(years.say), ['2015', '2020', '2025']);
+  const months = dateTicks([Date.UTC(2025, 0, 1), Date.UTC(2025, 11, 31)], 5);
+  assert.deepEqual(months.ticks.map(months.say), ['Jan 2025', 'Apr 2025', 'Jul 2025', 'Oct 2025']);
+  assert.equal(dateTicks([Date.UTC(2025, 0, 5), Date.UTC(2025, 8, 20)], 8).ticks.length, 8, 'only the months inside the range count: February to September');
+  const starts = from => dateTicks([from, Date.UTC(2026, 9, 15)], 5).ticks.map(t => new Date(t).getUTCMonth());
+  assert.deepEqual([starts(Date.UTC(2026, 0, 2)), starts(Date.UTC(2025, 11, 30))], [[2, 4, 6, 8], [0, 3, 6, 9]], 'measured: three days earlier the range is too long for every second month');
+  assert.equal(dateTicks([Date.UTC(2022, 0), Date.UTC(2026, 5)], 5).ticks.length, 5, 'every year while they fit');
+  assert.equal(dateTicks([Date.UTC(2025, 0, 1), Date.UTC(2025, 0, 20)], 5), null, 'too short for months');
+});
+
+test('the lines of the analytics pane', () => {
+  const list = [4, null, 1, 3, 2];
+  assert.deepEqual(['min', 'max', 'avg', 'median'].map($stat => statistic({ $stat }, list)), [1, 4, 2.5, 2.5]);
+  assert.equal(statistic({ $stat: 'percentile', k: 0.9 }, [0, 10]), 9);
+  assert.equal(statistic({ $stat: 'percentile', k: 7 }, [0, 10]), 10, 'a share over 1 is 1');
+  assert.equal(statistic({ $stat: 'avg' }, [null]), undefined);
+  assert.deepEqual(trendOf([[0, 1], [1, 3], [2, 5]]), [[0, 1], [2, 5]]);
+  assert.equal(trendOf([[1, 1]]), null);
+  const next = forecastOf([10, 12, 14, 16, 18, 20], { ahead: 3 });
+  assert.deepEqual(next.map(p => Math.round(p.value)), [22, 24, 26]);
+  assert.ok(next.every(p => p.low <= p.value && p.value <= p.high));
+  assert.equal(forecastOf([1, 2], {}), null);
+});
+
+test('a list with levels: choosing, taking out and opening', () => {
+  const rows = [['Kitchen', 'Drinks'], ['Kitchen', 'Pans'], ['Office', 'Desks']];
+  assert.deepEqual(toggle([], ['Kitchen'], rows), [['Kitchen']]);
+  assert.deepEqual(toggle([['Kitchen']], ['Kitchen'], rows), []);
+  assert.deepEqual(toggle([['Kitchen']], ['Kitchen', 'Pans'], rows), [['Kitchen', 'Drinks']], 'the others beside it stay');
+  assert.deepEqual(toggle([['Kitchen', 'Pans']], ['Kitchen'], rows), [['Kitchen']], 'the whole takes the place of its part');
+  assert.deepEqual(toggle([['Office']], ['Kitchen'], rows, true), [['Kitchen']], 'one at a time');
+  const items = rows.map(value => ({ value, texts: value }));
+  assert.deepEqual(branches(items, () => false).map(b => b.text), ['Kitchen', 'Office']);
+  assert.deepEqual(branches(items, p => p[0] === 'Kitchen').map(b => b.text), ['Kitchen', 'Drinks', 'Pans', 'Office']);
+});
+
+test('periods relative to today', () => {
+  const today = Date.UTC(2025, 2, 31), of = (...a) => { const { from, to } = period({ relativeRange: a[0], relativeDuration: a[1], relativePeriod: a[2] }, today, a[3]); return [from.slice(0, 10), to.slice(0, 10)]; };
+  assert.deepEqual(of('Last', 7, 'Days'), ['2025-03-25', '2025-03-31']);
+  assert.deepEqual(of('Last', 7, 'Days', false), ['2025-03-24', '2025-03-30']);
+  assert.deepEqual(of('Last', 2, 'Calendar Months'), ['2025-01-01', '2025-02-28']);
+  assert.deepEqual(of('This', 1, 'Years'), ['2025-01-01', '2025-12-31']);
+  assert.deepEqual(of('Next', 1, 'Calendar Years'), ['2026-01-01', '2026-12-31']);
+  assert.deepEqual(period({ relativeDuration: 0 }, today), [], 'no number: nothing chosen');
+  assert.equal(dayText(day('2025-03-31')), '3/31/2025');
+  assert.deepEqual([dayStart(day('2025-03-31')), dayEnd(day('2025-03-31'))], ['2025-03-31T00:00:00.000Z', '2025-03-31T23:59:59.999Z']);
+});
+
+test('what a slicer was saved with, and what it asks for', () => {
+  const field = { table: 'Date', column: 'Date' }, bim = { model: { tables: [{ name: 'P', columns: [{ name: 'Category', dataType: 'string' }, { name: 'Sub', dataType: 'string' }] }] } };
+  assert.deepEqual(readChoice([{ op: 'And', parts: [{ op: 'Compare', field, sign: '>=', value: '2025-01-01T00:00:00' }, { op: 'Compare', field, sign: '<', value: '2025-02-01T00:00:00' }] }]), { from: '2025-01-01T00:00:00', to: '2025-01-31T23:59:59.999Z' });
+  assert.equal(readChoice([{ op: 'Compare', field, sign: '>', value: { now: true } }]), null);
+  const slicer = { key: 'k', saved: [], fields: [{ table: 'P', column: 'Category' }, { table: 'P', column: 'Sub' }] }, ask = choice => filtersDax(bim, conditions({ slicers: [slicer], filters: [] }, { selections: { k: choice } })).filters.join();
+  assert.equal(ask([['Kitchen']]), `TREATAS({"Kitchen"}, 'P'[Category])`);
+  assert.match(ask([['Kitchen'], ['Office', 'Desks']]), /'P'\[Category\] IN \{"Kitchen"\} \|\| \('P'\[Category\], 'P'\[Sub\]\) IN \{\("Office", "Desks"\)\}/);
+  assert.match(ask([['"}) x']]), /TREATAS\(\{"""\}\) x"\}/, 'a quote stays inside its text');
+  assert.throws(() => ask([['a', 'b', 'c']]), /wrong type/);
+  assert.throws(() => ask([[1]]), /wrong type/);
+});
+
+test('the totals of a matrix', () => {
+  const fields = ['Rows', 'Rows', 'Columns', 'Values'].map(role => ({ role })), on = { rowSubtotals: true, columnSubtotals: true };
+  assert.deepEqual(subtotals(fields, [0, 1, 2], on), [[0, 1], [0, 2], [0], [2], []]);
+  assert.deepEqual(subtotals(fields, [0, 1, 2], { rowSubtotals: false, columnSubtotals: false }), [[0, 2]]);
+});
+
+test('the row headers of a matrix take the row colours only when two colours take turns', () => {
+  const two = { backColorPrimary: '#ffffff', backColorSecondary: '#f7f9f4' };
+  assert.deepEqual([two, { ...two, bandedRowHeaders: false }, { ...two, backColorSecondary: '#ffffff' }, {}].map(takesTurns), [true, false, false, false]);
+});
+
+test('a value keeps its colour under every filter, for each report by itself', () => {
+  const theme = {}, all = hues(theme, 'Region', ['Asia', 'Europe', 'Africa']);
+  assert.deepEqual(['Asia', 'Europe', 'Africa'].map(all), [0, 1, 2]);
+  assert.equal(hues(theme, 'Region', ['Africa'])('Africa'), 2);
+  assert.equal(hues(theme, 'Region', ['Oceania'])('Oceania'), 3);
+  assert.equal(hues(theme, 'Channel', ['Africa'])('Africa'), 0);
+  assert.equal(hues({}, 'Region', ['Africa'])('Africa'), 0);
+});
+
+test('numbers and names as labels', () => {
+  assert.equal(display(-3, { format: '#,0.0', units: 1e6, precision: 1 }), '0.0M', 'no -0.0M');
+  assert.equal(display(3310382.45, { format: '$#,0' , precision: 2 }), '$3.31M');
+  assert.equal(display(0.256, { format: '0.0%' }), '25.6%');
+  assert.equal(display(85000, { format: '#,0.####', units: 1 }), '85,000', 'no point without decimals');
+  assert.equal(display(-0.0001, { format: '0.0%' }), '0.0%', 'no minus before a zero');
+  assert.equal(display(null), '');
+  globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: t => ({ width: t.length * 10 }) }) }) };
+  assert.equal(shorten('Furniture', 90), 'Furniture');
+  assert.equal(shorten('Furniture', 50), 'Furn…');
+  assert.equal(shorten('Furniture', 5), '');
+  assert.equal(shorten('F', 5), '');
+  assert.deepEqual(wrap('one two three four five six', 80, 10, 'x', 2), ['one two', 'three f…']);
+  const start = Date.now();
+  assert.equal(wrap('word '.repeat(20_000), 100, 10, 'x')[2], 'word word…');
+  assert.ok(Date.now() - start < 1000, 'a very long text');
+  delete globalThis.document;
+});
+
+test('formatting that depends on data', () => {
+  const rule = { $rules: [{ when: { op: 'Comparison', sign: 1, left: { $b: 0, row: true }, right: 10 }, then: 'green' }], otherwise: 'red' };
+  assert.equal(fill(rule, {}, { b0: 11 }), 'green');
+  assert.equal(fill(rule, {}, { b0: null }), 'red');
+  const scale = { $b: 0, row: true, $scale: [{ color: '#000000' }, { color: '#ffffff' }] };
+  assert.equal(fill(scale, { rows: [{ b0: 0 }, { b0: 10 }] }, { b0: 5 }), '#808080');
+  assert.deepEqual(pick([{ color: 'a', size: 1 }, { match: { 0: 'x' }, color: 'b' }], undefined, { row: { p0: 'x' } }), { color: 'b', size: 1, match: { 0: 'x' } });
+});
+
+test('a picture address in a row is loaded only when the model marks the field as a picture', () => {
+  assert.equal(pictureIn('https://elsewhere.example/p.png', false, 'r'), undefined);
+  assert.equal(pictureIn('https://elsewhere.example/p.png', true, 'r'), 'https://elsewhere.example/p.png');
+  assert.equal(pictureIn('javascript:alert(1)', true, 'r'), undefined);
+  assert.equal(pictureIn('http://elsewhere.example/p.png', true, 'r'), undefined);
+  assert.equal(resource('r', 'res:../../x'), '/api/reports/r/resources/..%2F..%2Fx');
+  assert.equal(resource('r', 'res:a_(1)\'.png'), '/api/reports/r/resources/a_%281%29%27.png');
+  assert.equal(resource('r', 'javascript:alert(1)'), undefined);
+});
+
+test('a decomposition tree stands where Desktop puts it', () => {
+  // height of the visual -> bars in a level, place of the total, place of the first bar; all read in Desktop
+  for (const [height, rows, root, first] of [[310, 3, 167, 107], [344, 3, 178, 118], [347, 4, 179.5, 89.5], [420, 5, 216, 96], [590, 8, 301, 91], [1310, 20, 661, 91]]) { const at = layout({ height }); assert.deepEqual([at.rows, at.root, at.first(24)], [rows, root, first], String(height)); }
+  const dense = layout({ height: 1030, density: 'dense' }), sparse = layout({ height: 420, density: 'sparse' }), own = layout({ height: 1270, responsive: false, most: 15 });
+  assert.deepEqual([dense.rows, dense.column, dense.first(24)], [19, 162, 89]); assert.deepEqual([sparse.rows, sparse.column, sparse.first(24)], [4, 216, 108]); assert.deepEqual([own.rows, own.root, own.first(24)], [15, 630, 210]);
+  assert.deepEqual([layout({ height: 330, names: 18.667 }).root, layout({ height: 330, subtitles: false }).root, layout({ height: 330, percent: 10 }).column], [177.5, 162.5, 63]);
+  assert.deepEqual([start(24, 3), start(24, 3, 1), start(4, 3, 3), start(4, 3, 2), start(2, 3, 1)], [0, 0, 1, 1, 0]);
+});
+
+test('the bars of a decomposition tree', () => {
+  const near = (bar, x, width) => assert.ok(Math.abs(bar.x - x) < 0.1 && Math.abs(bar.width - width) < 0.1, JSON.stringify(bar)), minus = [90_202, -40_255, -142_980, -336_247];
+  near(barOf(374_177, [374_177, 1_570_721], 130), 0, 31); near(barOf(163_753, [163_753], 130, 1_570_721), 0, 13.6);
+  near(barOf(-142_980, minus, 130), 37.4, 27.6); near(barOf(90_202, minus, 130), 65, 17.4); near(barOf(null, [], 130), 0, 0);
+  near(barOf(-142_980, [2_810_382], 130), 0, 0); near(barOf(90_202, [...minus, -500_000], 130), 65, 11.7);
+});
+
+test('High value and Low value find what Desktop finds', () => {
+  const split = list => list.map(([field, ...values]) => ({ field, rows: values.map(p => ({ p })) })), of = (s, low, relative) => (f => [f.field, f.row.p])(best(split(s), low, relative, r => r.p));
+  const all = [['Region', 374_177, 1_570_721, 655_782, 709_703], ['Category', 1_237_636, 750_016, 357_523, 965_208], ['Channel', 1_169_796, 451_091, 1_689_495], ['Segment', 1_832_796, 865_228, 612_359]];
+  assert.deepEqual([of(all), of(all, true), of(all, false, true), of(all, true, true)], [['Segment', 1_832_796], ['Category', 357_523], ['Region', 1_570_721], ['Channel', 451_091]]);
+  assert.equal(best([{ field: 'a', rows: [] }, { field: 'b', rows: [{ p: null }] }], false, false, r => r.p), null);
+});
+
+test('opening, splitting, removing and swapping the levels of a decomposition tree', () => {
+  const data = { 0: ['Blender', 'Charger'], 1: ['Americas', 'Asia'], 2: ['Online', 'Store'] }, tell = state => { const { shown, busy } = resolve(state, [0, 1, 2], { rowsOf: (f, point) => f in data ? data[f].filter(x => !(x === 'Asia' && point[0] === 'Charger')).map((x, i) => ({ ['p' + f]: x, n: i })) : undefined, number: r => r.n }); return shown.map(l => l.field + ':' + (l.at < 0 ? '-' : l.rows[l.at]['p' + l.field])).join(' ') + (busy ? ' …' : ''); };
+  let s = { levels: [], path: [] };
+  s = split(s, -1, undefined, { field: 0 }); assert.equal(tell(s), '0:-');
+  s = split(s, 0, { field: 0, value: 'Blender' }, { field: 1 }); assert.equal(tell(s), '0:Blender 1:-');
+  s = split(s, 1, { field: 1, value: 'Asia' }, { field: 2 }); assert.equal(tell(s), '0:Blender 1:Asia 2:-');
+  assert.equal(tell(open(s, 0, { field: 0, value: 'Charger' })), '0:Charger 1:-', 'the open bar is not there in this branch');
+  assert.equal(tell(open(open(s, 1, { field: 1, value: 'Americas' }), 0, { field: 0, value: 'Charger' })), '0:Charger 1:Americas 2:-', 'and here it is');
+  assert.equal(tell(remove(s, 1)), '0:Blender 2:-'); assert.equal(tell(remove(s, 0)), '1:Asia 2:-'); assert.equal(tell(remove(s, 2)), '0:Blender 1:-');
+  assert.equal(tell(swap(s, 1, 2)), '0:Blender 2:-');
+  const smart = split(s, 2, { field: 2, value: 'Store' }, { ai: 'high' }); assert.equal(tell(smart), '0:Blender 1:Asia 2:Store', 'no field is left');
+  assert.equal(tell({ levels: [{ ai: 'high' }, { field: 1 }], path: [] }), '0:Charger 1:-', 'the bar it finds is open'); assert.equal(tell({ levels: [{ field: 9 }], path: [] }), ' …');
+});
+
+test('a long line keeps the labels that say most', () => {
+  const line = [5, 6, 7, 3, 4, 9, 8, 7, 7.5, 2, 3, 6];
+  assert.deepEqual([...telling(line, 4)].sort((a, b) => a - b), [0, 5, 9, 11], 'the ends, the highest and the lowest value');
+  assert.deepEqual([...telling(line, 5)].sort((a, b) => a - b), [0, 3, 5, 9, 11], 'then the deepest turn: 3, not 7.5');
+  assert.deepEqual([...telling([1, 2, 3, 4, 5, 6], 5)].sort((a, b) => a - b), [0, 1, 2, 3, 5], 'without turns the others follow in their order');
+  assert.equal(telling(line, 20).size, 12, 'all of them when there is room');
+  assert.deepEqual([...telling([null, 4, null, 6], 5)], [1, 3], 'a point without a value has no label');
+});
+
+test('a colour scale with a middle: values on one side of it never get the colour of the other side', () => {
+  const stops = [{ color: '#ff0000' }, { color: '#ffffff', at: 0 }, { color: '#00ff00' }], shown = (values, scale = stops) => {
+    const rows = values.map(b0 => ({ b0 })), rule = [{ backColor: { $b: 0, row: true, $scale: scale } }];
+    return rows.map(row => pick(rule, undefined, { row, data: { rows } }).backColor);
+  };
+  assert.deepEqual(shown([-1, -0.5, 0, 0.5, 1]), ['#ff0000', '#ff8080', '#ffffff', '#80ff80', '#00ff00']);
+  assert.deepEqual(shown([0.5, 1]), ['#80ff80', '#00ff00']);
+  assert.deepEqual(shown([-1, -0.5]), ['#ff0000', '#ff8080']);
+  assert.deepEqual(shown([1.228, 1.228]), ['#00ff00', '#00ff00']);
+  assert.deepEqual(shown([1, 2, 3], [stops[0], stops[2]]), ['#ff0000', '#808000', '#00ff00']);
+});
+
+test('bars are as thick as in Desktop, whatever axes are drawn', () => {
+  // Measured in Desktop: the length of the axis, the air between the bars, the number of bars, what is set, and the thickness of one bar.
+  for (const [length, inner, count, o, thick] of [
+    [238, 0.5, 1, { drawn: true }, 31.3], [238, 0.5, 2, { drawn: true }, 31.3], [238, 0.5, 4, { drawn: true }, 24.8], [234, 0, 1, { drawn: true, set: 0 }, 234], [234, 0, 2, { drawn: true, set: 0 }, 117],
+    [238, 0.5, 1, { drawn: true, set: 0 }, 119], [238, 0, 1, { drawn: true, set: 10 }, 198.3], [272, 0.5, 1, { drawn: false }, 45.3], [272, 0.5, 4, { drawn: false }, 34], [272, 0.5, 4, { drawn: false, set: 40 }, 28.3],
+    [272, 0.5, 3, { drawn: false, scalar: true }, 35.8], [238, 0, 3, { drawn: true, scalar: true, set: 0 }, 62.6],
+  ]) { const { outer, slots } = airOf(count, o), got = length / (slots + 2 * outer) * (1 - inner); assert.ok(Math.abs(got - thick) < 0.1, `${JSON.stringify(o)} ${count}: ${got} is not ${thick}`); }
+});
+
+test('the line of a combo chart shares the axis of the columns when their ranges overlap', () => {
+  const columns = [0, 0.375e6, 1.571e6, 0.654e6, 0.708e6], own = [1, 0.5, 0.2, 0.12, 0.1, 0.09, 0.08, 0.05, -0.05, -0.3, 1.5, 8, 9, 11, 13, 30].filter(f => apart(columns, columns.slice(1).map(n => n * f)));
+  assert.deepEqual(own, [0.09, 0.08, 0.05, -0.05, -0.3, 13, 30]); // as Desktop decides for these factors
+});
+
+test('a tooltip and a table of words leave out pictures and small lines', () => {
+  assert.deepEqual(['data:image/svg+xml;utf8,<svg/>', ' <svg/>', [[0, 1]], 'Lamp', 12, null, 'https://example.com/a.png'].map(v => wordless(v)), [true, true, true, false, false, false, false]);
+  assert.equal(wordless('https://example.com/a.png', true), true); // a column that the report marks as pictures
+});

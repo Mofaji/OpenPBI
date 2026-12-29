@@ -1,0 +1,36 @@
+# Builds the Docker image and runs everything inside it, the way a user would.
+name: test
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env: { PUBLIC_URL: "https://localhost" }
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose build
+      - name: Tests inside the image
+        run: |
+          docker compose run --rm -T app npm test
+          docker compose run --rm -T app .venv/bin/python tests/saved_data_test.py
+      - name: Start with Nginx and sign in
+        run: |
+          printf 'admin@example.com\na long test password\na long test password\n' | docker compose run --rm -T app npm run admin:create
+          mkdir -p certs
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -keyout certs/openpbi.key -out certs/openpbi.crt
+          docker compose --profile nginx up -d --wait
+          curl -fsk --retry 10 --retry-all-errors -o /dev/null https://localhost/login
+          curl -fsk -H 'Origin: https://localhost' -H 'Content-Type: application/json' -d '{"email":"admin@example.com","password":"a long test password"}' -o /dev/null https://localhost/api/auth/sign-in/email
+      - name: Backup and restore
+        run: |
+          docker compose stop app
+          docker compose run --rm -T app tar cz data > backup.tgz
+          docker compose --profile nginx down -v
+          docker compose run --rm -T app tar xz < backup.tgz
+          docker compose --profile nginx up -d --wait
+          curl -fsk --retry 10 --retry-all-errors -H 'Origin: https://localhost' -H 'Content-Type: application/json' -d '{"email":"admin@example.com","password":"a long test password"}' -o /dev/null https://localhost/api/auth/sign-in/email
+      - if: failure()
+        run: docker compose --profile nginx logs

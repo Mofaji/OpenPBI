@@ -1,0 +1,39 @@
+# Only this computer:         docker compose up -d
+# Others too, with https:     docker compose --profile nginx up -d     (needs certs/, see README.md)
+services:
+  app:
+    build: .
+    image: openpbi
+    init: true
+    restart: unless-stopped
+    # Reachable from this computer only. Other people come in through Nginx, which encrypts.
+    ports: ["127.0.0.1:${OPENPBI_PORT:-3000}:3000"]
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:3000}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - data:/app/data
+      - ${FILES_DIR:-./files}:/files:ro
+    # A database on this computer is reached as host.docker.internal.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+
+  nginx:
+    image: nginx:stable-alpine
+    profiles: [nginx]
+    restart: unless-stopped
+    depends_on: { app: { condition: service_started, restart: true } }
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:

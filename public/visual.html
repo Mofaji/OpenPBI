@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Custom visual</title>
+<style>
+html, body, #sandbox-host { width: 100%; height: 100%; margin: 0; padding: 0; }
+body { overflow: hidden; font: 16px "Segoe UI", wf_segoe-ui_normal, helvetica, arial, sans-serif; color: #212121; cursor: pointer; user-select: none; -webkit-user-select: none; }
+#sandbox-host { overflow: hidden; }
+li { list-style: none; font-size: 12px; }
+</style>
+</head>
+<body class="visual-sandbox"><div id="sandbox-host"></div>
+<script>
+// One custom visual of a report. Its code comes from the report file, so nobody here vouches for it: this page has an origin of its own
+// (sandbox without allow-same-origin), no network (Content-Security-Policy in next.config.mjs), and one line to the website, a MessagePort.
+// The website checks everything that comes over that line (src/visuals/Custom.jsx). Nothing in here protects anybody; it only gives a visual what Power BI gives it.
+'use strict';
+// What the policy of this page does not stop, because browsers do not ask it: WebRTC, and a <link rel="prerender"> (or preconnect, dns-prefetch), which calls any address.
+// So a visual gets neither, nor a page inside this one, where both would be back. It could also write <link> as text: the header asks for Trusted Types,
+// so the browser passes every text that becomes HTML through the policy named default, and lets nobody make another one.
+// The visual can change String or RegExp afterwards, so what is used below is kept as it is now.
+(() => {
+  const { apply, defineProperty } = Reflect, { toLowerCase, slice, replace } = String.prototype, BANNED = { __proto__: null, link: 1, iframe: 1, frame: 1, object: 1, embed: 1, fencedframe: 1, portal: 1 };
+  const own = regex => { for (const [k, value] of [['exec', RegExp.prototype.exec], [Symbol.replace, RegExp.prototype[Symbol.replace]], ['flags', regex.flags]]) defineProperty(regex, k, { value }); return regex; };
+  const TAG = own(/<(\/?)((?:[^\s<>\/"'=]+:)?)(link|iframe|frame|object|embed|fencedframe|portal)(?=[\s\/>])/gi), ENTITY = own(/<!ENTITY/gi);
+  const tame = html => apply(replace, apply(replace, html, [TAG, (all, end, prefix, name) => '<' + end + (apply(toLowerCase, name, []) === 'link' && !prefix ? 'wbr' : 'x-' + prefix + name)]), [ENTITY, '<!NO']);
+  window.trustedTypes?.createPolicy('default', { createHTML: (text, type, sink) => sink === 'HTMLIFrameElement srcdoc' ? '' : tame(text), createScript: text => text, createScriptURL: text => text });
+  for (const [name, at] of [['createElement', 0], ['createElementNS', 1]]) {
+    const real = Document.prototype[name];
+    defineProperty(Document.prototype, name, { value: function (...given) { const tag = given[at] = '' + given[at]; let i = tag.length; while (i && tag[i - 1] !== ':') i--; if (BANNED[apply(toLowerCase, apply(slice, tag, [i]), [])]) given[at] = 'x-not-here'; return apply(real, this, given); }, enumerable: true });
+  }
+  const { define } = CustomElementRegistry.prototype;
+  defineProperty(CustomElementRegistry.prototype, 'define', { value: function (name, made) { return apply(define, this, [name, made]); }, enumerable: true }); // no { extends: 'link' }
+  delete window.XSLTProcessor;
+  for (const owner of [Element.prototype, ShadowRoot.prototype, Document.prototype, Document]) for (const name of Object.getOwnPropertyNames(owner)) if (/HTML/.test(name) && !/^(inner|outer|insertAdjacent)HTML$|Unsafe$/.test(name)) delete owner[name]; // setHTML and what follows it does not go through the policy
+  for (const name of Object.getOwnPropertyNames(window)) if (/rtc/i.test(name)) delete window[name];
+})();
+addEventListener('message', function start(event) {
+  if (event.source !== parent || !event.ports[0]) return; // another visual on the page can also send messages to this window
+  removeEventListener('message', start);
+  const line = event.ports[0], { guid, js, css, strings, theme } = event.data, element = document.getElementById('sandbox-host');
+  const tell = message => line.postMessage(message), nothing = () => {}, promise = value => Promise.resolve(value), no = () => Promise.reject(new Error('Not available here'));
+  const problem = e => { console.error(e); tell({ failed: true }); };
+
+  // ---- What a click chooses: an identity stands for { field number: value } ----
+  const points = new WeakMap();
+  const identity = (point, measure) => {
+    const keys = Object.keys(point).sort(), key = JSON.stringify([keys.map(k => [k, point[k]]), measure ?? null]);
+    const id = { getKey: () => key, equals: other => other?.getKey?.() === key, includes: other => { const o = points.get(other); return !!o && keys.every(k => o[k] === point[k]); }, hasIdentity: () => keys.length > 0, getSelector: () => ({ data: keys.map(k => ({ [k]: point[k] })), metadata: measure }), getSelectorsByColumn: () => ({}) };
+    points.set(id, point);
+    return id;
+  };
+  const createSelectionIdBuilder = () => {
+    const point = {}, add = part => { Object.assign(point, part?.point); return builder; };
+    let measure;
+    const builder = {
+      withCategory: (category, i) => add(category?.identity?.[i]), withSeries: (series, one) => add((one ?? series)?.identity), withTable: (table, i) => add(table?.identity?.[i]), withMatrixNode: node => add(node?.identity),
+      withMeasure: name => { measure = name; return builder; }, createSelectionId: () => identity({ ...point }, measure),
+    };
+    return builder;
+  };
+  let chosen = [];
+  const listeners = [], pointsOf = ids => ids.map(id => points.get(id)).filter(p => p && Object.keys(p).length);
+  const selectionManager = {
+    select(ids, more) {
+      ids = [ids].flat().filter(id => points.has(id));
+      if (!ids.length) return promise([...chosen]);
+      const has = id => chosen.some(c => c.equals(id));
+      if (more) for (const id of ids) chosen = has(id) ? chosen.filter(c => !c.equals(id)) : [...chosen, id];
+      else chosen = ids.length === 1 && chosen.length === 1 && has(ids[0]) ? [] : ids; // several marks at once are not taken back by a second click
+      tell({ select: pointsOf(chosen) });
+      return promise([...chosen]);
+    },
+    clear() { if (chosen.length) { chosen = []; tell({ select: [] }); } return promise({}); },
+    hasSelection: () => chosen.length > 0, getSelectionIds: () => [...chosen], registerOnSelectCallback: f => { listeners.push(f); }, toggleExpandCollapse: () => promise({}),
+    showContextMenu(id, at) { asked = true; tell({ menu: { x: at?.x, y: at?.y, point: points.get([id].flat()[0]) } }); return promise({}); },
+  };
+
+  // ---- The host of Power BI ----
+  const places = new Map(), color = value => ({ value }), many = theme.dataColors;
+  const colorPalette = {
+    getColor: key => { if (!places.has(key)) places.set(key, places.size); return color(many[places.get(key) % many.length]); }, reset() { places.clear(); return this; }, colors: many.map(color), isHighContrast: false,
+    ...Object.fromEntries(['foreground', 'foregroundDark', 'foregroundNeutralDark', 'foregroundSelected', 'backgroundDark'].map(k => [k, color(theme.foreground)])),
+    ...Object.fromEntries(['foregroundNeutralSecondary', 'foregroundNeutralSecondaryAlt', 'foregroundNeutralSecondaryAlt2', 'foregroundButton'].map(k => [k, color(theme.soft)])),
+    foregroundLight: color('#FFFFFF'), foregroundNeutralLight: color('#F3F2F1'), foregroundNeutralTertiary: color('#B3B0AD'), foregroundNeutralTertiaryAlt: color('#C8C6C4'), background: color(theme.background), backgroundLight: color('#F3F2F1'), backgroundNeutral: color('#C8C6C4'),
+    hyperlink: color('#0078d4'), visitedHyperlink: color('#0078d4'), mapPushpin: color('#FF5F00'), shapeStroke: color('#01B8AA'), good: color(theme.good), positive: color(theme.good), neutral: color(theme.center), bad: color(theme.bad), negative: color(theme.bad), minimum: color(theme.minimum), center: color(theme.center), maximum: color(theme.maximum), null: color('#A0A7C0'),
+  };
+  const say = kind => o => tell({ tip: { x: o?.coordinates?.[0], y: o?.coordinates?.[1], ...((kind === 'show' || o?.dataItems) && { lines: (o?.dataItems ?? []).map(d => [d.header ?? '', d.displayName ?? '', d.value ?? '']) }), points: pointsOf([o?.identities ?? []].flat()) } });
+  const host = {
+    createSelectionIdBuilder, createSelectionManager: () => selectionManager, colorPalette, locale: 'en-US', instanceId: guid, hostEnv: 1, hostCapabilities: { allowInteractions: true, allowModalDialog: false },
+    tooltipService: { enabled: () => true, show: say('show'), move: say('move'), hide: () => tell({ tip: null }) },
+    eventService: { renderingStarted: nothing, renderingFinished: () => tell({ drawn: true }), renderingFailed: (o, reason) => console.error('The visual reports a problem:', reason) },
+    applyJsonFilter: (filter, object, property, action) => tell({ filter: action === 1 || !filter ? null : JSON.parse(JSON.stringify([filter].flat()[0] ?? null)) }),
+    launchUrl: url => tell({ url: String(url) }), createLocalizationManager: () => ({ getDisplayName: key => strings[key] ?? key }), refreshHostData: () => last && update(last), telemetry: { trace: nothing },
+    // What needs Microsoft's service, or would let a visual send or keep something: not here. A visual can ask, and gets the answer Power BI gives where these are switched off.
+    persistProperties: nothing, fetchMoreData: () => false, openModalDialog: no, switchFocusModeState: nothing, displayWarningIcon: nothing, drill: nothing, applyCustomSort: nothing, setCanDrill: nothing,
+    subSelectionService: { subSelect: nothing, updateRegionOutlines: nothing }, createOpaqueUtils: () => ({ compareCustomVisualOpaqueIdentities: (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b) }),
+    licenseManager: { getAvailableServicePlans: () => promise({ plans: undefined, isLicenseUnsupportedEnv: true, isLicenseInfoAvailable: false }), notifyLicenseRequired: () => promise(false), notifyFeatureBlocked: () => promise(false), clearLicenseNotification: () => promise(false) },
+    downloadService: { exportStatus: () => promise(3), exportVisualsContent: () => promise(false), exportVisualsContentExtended: () => promise({ downloadCompleted: false }) }, webAccessService: { webAccessStatus: () => promise(3) },
+    acquireAADTokenService: { acquireAADToken: no, acquireAADTokenstatus: () => promise(3) }, authenticationService: { getAADToken: no, getResourceUrl: no, getAADAuthenticationToken: no }, storageService: { get: no, set: no, remove: nothing }, storageV2Service: { status: () => promise(3), get: no, set: no, remove: nothing },
+  };
+
+  // ---- Starting it ----
+  let visual, last, updates = 0;
+  const update = message => {
+    last = message;
+    const { series, ...options } = message, values = options.dataViews[0]?.categorical?.values;
+    // A list with properties, and functions, do not come over the line.
+    if (values) Object.assign(values, series.source && { source: series.source }, { grouped: () => series.groups.map(g => ({ ...g, values: g.values.map(i => values[i]) })) });
+    try { visual.update({ ...options, viewMode: 0, editMode: 0, isInFocus: false, operationKind: 0, updateId: String(++updates), formatMode: null }); requestAnimationFrame(() => tell({ drawn: true })); } catch (e) { problem(e); }
+  };
+  line.onmessage = ({ data }) => {
+    if (data.update) return update(data.update);
+    if (data.cleared) { chosen = []; for (const f of listeners) try { f([]); } catch (e) { console.error(e); } }
+    // Its own picture of itself, for the small picture of the report in the list.
+    if (data.picture) { const copy = document.documentElement.cloneNode(true); for (const s of copy.querySelectorAll('script, meta')) s.remove(); tell({ picture: `<svg xmlns="http://www.w3.org/2000/svg" width="${innerWidth}" height="${innerHeight}"><foreignObject width="100%" height="100%">${new XMLSerializer().serializeToString(copy)}</foreignObject></svg>` }); }
+  };
+
+  // Where a click in here would do something on the page around it.
+  let asked = false;
+  const where = e => ({ x: e.clientX, y: e.clientY });
+  addEventListener('pointerdown', () => tell({ pressed: true }), true);
+  for (const type of ['pointerover', 'pointerout']) addEventListener(type, e => { if (!e.relatedTarget) tell({ tip: null }); }, true); // into or out of this window: a visual that draws itself again under the pointer does not notice
+  addEventListener('contextmenu', () => { asked = false; }, true);
+  addEventListener('contextmenu', e => { e.preventDefault(); if (!asked) tell({ menu: where(e) }); });
+  addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); tell({ wheel: { ...where(e), by: e.deltaY } }); } }, { passive: false });
+  addEventListener('click', e => { const a = e.target.closest?.('a[href]'), to = a && String(a.href?.baseVal ?? a.href); if (to && !a.getAttribute('href')?.startsWith('#')) { if (!e.defaultPrevented) host.launchUrl(to); e.preventDefault(); } });
+
+  // The first line of the script ends the start of any further one: a visual is one script, in this window.
+  window.powerbi = { visuals: { plugins: {} }, extensibility: {} };
+  element.className = 'visual visual-' + guid;
+  document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+  addEventListener('error', e => { if (!visual) problem(e.error ?? e.message); });
+  document.body.append(Object.assign(document.createElement('script'), { textContent: `document.head.append(Object.assign(document.createElement('meta'),{httpEquiv:'Content-Security-Policy',content:"script-src 'unsafe-eval'"}));\n` + js }));
+  try { visual = powerbi.visuals.plugins[guid].create({ element, host }); tell({ ready: true }); } catch (e) { problem(e); }
+});
+</script>
+</body>
+</html>

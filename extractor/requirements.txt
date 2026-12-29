@@ -1,0 +1,11 @@
+apsw==3.55.0.0
+duckdb==1.5.6
+kaitaistruct==0.11
+numpy==2.4.6
+pandas==3.1.2
+pbixray==0.15.6
+python-dateutil==4.0.0
+tzdata==2026.6
+xmhuffman==0.3.2
+xpress8==0.1.1
+xpress9==0.3.12

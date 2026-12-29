@@ -1,0 +1,17 @@
+**/__pycache__
+*.abf
+*.md
+*.pbix
+*.tgz
+.beads*
+.env*
+.git
+.github
+.impeccable
+.next
+.venv
+certs
+data
+files
+media
+node_modules
