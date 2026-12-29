@@ -1,32 +1,97 @@
-# OpenPBI
+<h1 align="center"><img src="media/banner.jpg" alt="OpenPBI: Power BI reports on your own server" width="100%"></h1>
 
-**Show Power BI reports on your own server.** Make them in Power BI Desktop as usual, upload the file or connect a GitHub repository, and people sign in and use them in the browser. They need no Power BI licence.
+<p align="center">
+  <b>Your own place for Power BI reports, instead of the Power BI web service.</b><br>
+  Make reports in Power BI Desktop as usual. Publish them on your own server.<br>
+  People sign in and use them in the browser, without a Power BI licence.
+</p>
 
-![A sales report in OpenPBI, with cards, charts, a map and a table](media/report.jpg)
+<p align="center">
+  <a href="https://github.com/Mofaji/OpenPBI/actions/workflows/test.yml"><img src="https://github.com/Mofaji/OpenPBI/actions/workflows/test.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/Mofaji/OpenPBI/releases/latest"><img src="https://img.shields.io/github/v/release/Mofaji/OpenPBI?color=0d4a3a" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-0d4a3a" alt="Licence: AGPL-3.0 or later"></a>
+  <a href="#install-with-docker-compose"><img src="https://img.shields.io/badge/runs%20with-Docker%20Compose-0d4a3a" alt="Runs with Docker Compose"></a>
+</p>
 
-> Version 0.1, for trying out. Compare your own reports with Power BI Desktop before people rely on them.
+<p align="center">
+  <a href="#install-with-docker-compose"><b>Install</b></a> ·
+  <a href="#power-bi-service-and-openpbi-compared"><b>Compare</b></a> ·
+  <a href="#refresh-data-on-a-schedule"><b>Scheduled refresh</b></a> ·
+  <a href="#publish-from-github-cicd-for-pbip"><b>GitHub and CI/CD</b></a> ·
+  <a href="#row-level-security"><b>Row-level security</b></a> ·
+  <a href="#what-it-does-not-do"><b>Limits</b></a>
+</p>
 
-[Watch the film, one minute](media/openpbi.mp4) · [Start with Docker](#start-with-docker) · [What it does not do](#what-it-does-not-do) · [Security](SECURITY.md) · [Licence](#licence)
+<p align="center">
+  <a href="https://mofaji.github.io/OpenPBI/"><img src="media/film.gif" alt="Short preview of the film, without sound: a report is published, filtered, limited to each person's rows, refreshed and updated from GitHub" width="800"></a><br>
+  <a href="https://mofaji.github.io/OpenPBI/"><b>▶ Play the film with sound</b></a> (1 minute, with captions)
+</p>
 
-## What it does
+> [!NOTE]
+> This is version 0.1, for trying out. Compare your own reports with Power BI Desktop before people rely on them.
 
-- **Reports:** draws Power BI's native visuals, with slicers, cross-filtering, drillthrough, bookmarks and tooltips
-- **Custom visuals:** runs those that are stored in the report file, each in a closed frame without access to the website or the network
-- **People:** accounts, workspaces, folders and sharing by email address
-- **Row-level security:** uses the roles in the report, so everyone sees only their own rows
-- **Data refresh:** from PostgreSQL, SQL Server, MySQL, or CSV, Excel and Parquet files, by button or schedule
-- **GitHub:** a new commit in a repository with PBIP projects updates the report
-- **Your look:** your own logo, name and colour, light and dark
+## What you get
 
-Your reports, their data and the accounts stay on your server. There is no cloud service behind it.
+| Part | What it does |
+|:--|:--|
+| **Reports** | Power BI's native visuals, with slicers, cross-filtering, drillthrough, bookmarks and tooltips |
+| **Custom visuals** | Those stored in the report file, each in a closed frame without access to the website or the network |
+| **People** | Accounts, workspaces, folders, and sharing by email address |
+| **Row-level security** | The roles of your report, so everyone sees only their own rows |
+| **Scheduled refresh** | From PostgreSQL, SQL Server, MySQL, or CSV, Excel and Parquet files, every hour or every day |
+| **GitHub** | Push a PBIP project or new data, and the report updates itself |
+| **Your look** | Your own logo, name and colour, light and dark |
+| **Your server** | Reports, data and accounts stay with you. There is no cloud service behind it |
 
-![A workspace with six reports, each shown as a stamp with a small picture](media/workspace.jpg)
+<table>
+  <tr>
+    <td width="50%"><img src="media/report.jpg" alt="A sales report with cards, charts, a map and a table"></td>
+    <td width="50%"><img src="media/workspace.jpg" alt="A workspace with six reports, each shown as a stamp with a small picture"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>A report</b></td>
+    <td align="center"><b>A workspace</b></td>
+  </tr>
+</table>
 
-The pictures show reports with invented data.
+All pictures show reports with invented data.
 
-## Start with Docker
+## Power BI service and OpenPBI compared
 
-You need Git and Docker with Compose, and about 4 GB of free disk space.
+The Power BI service is Microsoft's website, app.powerbi.com. Both show reports made in Power BI Desktop.
+
+| | Power BI service | OpenPBI |
+|:--|:--|:--|
+| **Where it runs** | Microsoft's cloud | Your own computer or server |
+| **Who may view** | Needs Pro or Premium Per User, unless the content is on Premium or Fabric capacity (F64 or larger) [[1]](#sources) | Anyone you share with. No licence per person |
+| **Price** | Pro $14.00, Premium Per User $24.00, per user and month, paid yearly [[2]](#sources) | Free software. You pay for your own server |
+| **Source code** | Closed | Open, AGPL-3.0 or later |
+| **Making reports** | Power BI Desktop, or in the browser | Power BI Desktop only |
+| **Scheduled refresh** | Up to 8 times a day with Pro, up to 48 with Premium or Fabric capacity [[3]](#sources) | Every hour, or every day at a time you choose |
+| **Data in your own network** | Through a data gateway [[3]](#sources) | Directly, if the server can reach it |
+| **Data sources** | Many, with Power Query | PostgreSQL, SQL Server, MySQL, CSV, Excel, Parquet, with SQL queries |
+| **DirectQuery, live connection** | Yes | No, the data is always imported |
+| **Publishing from Git** | Needs Fabric or Premium capacity, or Premium Per User [[4]](#sources) | Included, from GitHub |
+| **Row-level security** | Yes, members by email address or security group [[5]](#sources) | Yes, members by email address |
+| **Largest report** | 1 GB model with Pro [[1]](#sources) | 100 MB file |
+| **Sign-in** | Microsoft Entra ID | Own accounts, email address and password. No single sign-on yet |
+| **Phone** | Apps for iOS and Android | The browser |
+| **Export and email subscriptions** | Yes | No |
+| **Copilot, Q&A, dashboards, paginated reports, apps** | Yes, some need capacity | No |
+| **Who keeps it running** | Microsoft, with support | You: updates, backups and https |
+
+**OpenPBI fits** when many people only read reports, when data has to stay on your own server, or when your data comes from the sources above.
+
+**Stay with the Power BI service** when you need DirectQuery, Copilot, paginated reports, large models, sign-in with Microsoft, or support with a contract.
+
+<a name="sources"></a>
+<sub>Facts about the Power BI service are from Microsoft's pages on 29 December 2026: [1] <a href="https://learn.microsoft.com/en-us/power-bi/fundamentals/service-features-license-type">features by licence</a>, [2] <a href="https://www.microsoft.com/en-us/power-platform/products/power-bi/pricing">prices</a>, [3] <a href="https://learn.microsoft.com/en-us/power-bi/connect-data/refresh-data">data refresh</a>, [4] <a href="https://learn.microsoft.com/en-us/fabric/cicd/git-integration/git-get-started">Git integration</a>, [5] <a href="https://learn.microsoft.com/en-us/fabric/security/service-admin-row-level-security">row-level security</a>. Microsoft can change them.</sub>
+
+## Install with Docker Compose
+
+**You need** Git, Docker with Compose, and about 4 GB of free disk space. On Windows and macOS, start Docker Desktop first.
+
+### 1. Start it
 
 ```bash
 git clone https://github.com/Mofaji/OpenPBI.git openpbi
@@ -36,19 +101,23 @@ docker compose run --rm app npm run admin:create
 docker compose up -d
 ```
 
-The fourth command asks for the email address and password of the first administrator. Then open http://127.0.0.1:3000 and sign in.
+The fourth command asks for the email address and password of the first administrator.
 
-No report at hand? This adds one with invented data to the workspace General:
+### 2. Sign in
+
+Open http://127.0.0.1:3000. This address works on the same computer only. That is on purpose, because the connection is not encrypted.
+
+### 3. Add a report
+
+Open a workspace and select **Import**. Choose a `.pbix` file or the folder of a PBIP project. No report at hand? This adds one with invented data to the workspace General:
 
 ```bash
 docker compose run --rm app npm run demo
 ```
 
-The address works on the same computer only. That is on purpose, because the connection is not encrypted.
+### 4. Open it to your team, with https
 
-## Set it up for a company
-
-You need a computer or small server that stays on, a name for it such as `reports.example.com`, and ports 80 and 443 free. Nginx adds https and is included.
+You need a computer or small server that stays on, a name for it such as `reports.example.com` that leads to it, and ports 80 and 443 free. Nginx adds https and is included.
 
 1. Put a certificate in `certs/openpbi.crt` and its key in `certs/openpbi.key`. To try it out, make one yourself, in Git Bash or a Linux or macOS terminal. Browsers will warn about it:
 
@@ -61,47 +130,242 @@ You need a computer or small server that stays on, a name for it such as `report
 
 2. Copy `.env.example` to `.env` and set the address people will type:
 
-   ```
+   ```ini
    PUBLIC_URL=https://reports.example.com
    ```
 
-3. Start both:
+3. Start both parts:
 
    ```bash
    docker compose --profile nginx up -d
    ```
 
-Sign-in works at the `PUBLIC_URL` address only. Ports 80 and 443 must be free.
+Sign-in now works at the `PUBLIC_URL` address only.
 
-Then, in the browser:
+### 5. Finish in the browser
 
-1. **Settings, Sign-up and email:** accept only invited people, and connect an email service if you want one.
-2. **Workspaces:** make one, and select Import to upload a report or a whole PBIP folder.
-3. **Settings, Row-level security:** put people in the roles of the report. Check a role with **View as**, above the report, and compare it with View as in Power BI Desktop.
-4. **Share** the workspace or the report with the email addresses of your colleagues.
-5. **Settings, Hosting** lists what is still to do.
+| Step | Where | What to do |
+|:-:|:--|:--|
+| 1 | **Settings, Sign-up and email** | Accept only invited people. Connect an [email service](#sign-up-and-email) if you want one |
+| 2 | **Workspaces** | Make one and import your reports |
+| 3 | **Settings, Data refresh** | [Connect your database or files](#refresh-data-on-a-schedule) and choose a schedule |
+| 4 | **Settings, GitHub** | [Connect a repository](#publish-from-github-cicd-for-pbip) if your reports are PBIP projects |
+| 5 | **Settings, Row-level security** | [Put people in roles](#row-level-security) if a report has them |
+| 6 | **Share** | Share the workspace or report with the email addresses of your colleagues |
+| 7 | **Settings, Logo and name**, and **Theme** | Make it look like your company |
+| 8 | **Settings, Hosting** | See what is still to do, and plan a daily [backup](#backup-and-restore) |
 
-## Everyday tasks
+### What Compose runs
 
-| Task | How |
-|---|---|
-| Publish a report | Open a workspace, Import |
-| Publish from GitHub | Settings, GitHub. See [below](#publish-from-github) |
-| Pass on a sign-up code, or send codes by email | Settings, Sign-up and email. See [below](#sign-up-and-email) |
-| Refresh the data on a schedule | Settings, Data refresh |
-| Your own logo, name and colour | Settings, Logo and name, and Settings, Theme |
-| Refresh from a database on the same computer | Use `host.docker.internal` as the server name |
-| Refresh from files | Put them in `files/`, or set `FILES_DIR` in `.env`. Enter the folder as `/files` |
+| Part | What it is | Open to |
+|:--|:--|:--|
+| `app` | The website, with its accounts, reports and refreshes | This computer, port 3000 |
+| `nginx` | Adds https. Starts only with `--profile nginx` | Everyone who can reach the server, ports 80 and 443 |
+| `data` | The Docker volume with accounts, reports and settings | The `app` part |
+
+### Settings in `.env`
+
+| Name | Default | What it is |
+|:--|:--|:--|
+| `PUBLIC_URL` | `http://127.0.0.1:3000` | The address people type. Sign-in works at this address only |
+| `OPENPBI_PORT` | `3000` | The port on this computer. Change `PUBLIC_URL` with it |
+| `TZ` | `UTC` | The clock for daily refreshes, such as `Europe/Berlin` or `Asia/Kolkata` |
+| `FILES_DIR` | `./files` | A folder with data files. OpenPBI can read it, not write. In Settings, enter it as `/files` |
+
+After a change, run `docker compose up -d` again, with `--profile nginx` if you use Nginx.
+
+### Commands you will need
+
+| Task | Command |
+|:--|:--|
+| Is it running? | `docker compose ps` |
+| See messages and errors | `docker compose logs -f app` |
+| Stop | `docker compose stop` |
+| Start again | `docker compose up -d` |
 | New administrator password | `docker compose run --rm app npm run admin:create`, then `docker compose restart app` |
+| Update | See [Update](#update) |
 
-## Publish from GitHub
+> [!WARNING]
+> `docker compose down -v` deletes the volume with all accounts and reports.
 
-1. In Power BI Desktop, save the report as a PBIP project and push it to a repository.
-2. In OpenPBI, open Settings, GitHub, and enter the repository. A private one needs a fine-grained token that can only read that repository.
+## Refresh data on a schedule
 
-OpenPBI looks for a new commit every 5 minutes. Rows come from CSV, Excel or Parquet files in the repository, from a connection under Data refresh, or from the saved data of Desktop (`cache.abf`) when you commit it. A commit that cannot be read is not published, and the old version stays. A commit that could change who sees which rows waits for an administrator.
+OpenPBI loads new rows itself, straight from your database or files. No data gateway and no Power BI Desktop are needed.
 
-Protect the branch: whoever can push to it can change the report.
+<p align="center"><img src="media/refresh.jpg" alt="Settings of a report: refresh every day at 06:00, and one query for each table" width="820"></p>
+
+### Set it up
+
+1. Import the report.
+2. Open **Settings, Data refresh** and select **Add connection**. **Test and save** saves it only if it works.
+3. Choose the report. Give each table a connection and one SQL query with the finished columns. For simple Power Query steps, OpenPBI already suggests the query.
+4. Choose a schedule: by hand, every hour, or every day at a time.
+5. Select **Save and refresh now**.
+
+### Connections
+
+| Source | Also works with | In Docker, enter | Example query |
+|:--|:--|:--|:--|
+| **PostgreSQL** | Supabase, Neon, Amazon RDS | Server name, port 5432 | `SELECT * FROM sales` |
+| **SQL Server** | Azure SQL | Server name, port 1433 | `SELECT * FROM dbo.sales` |
+| **MySQL** | MariaDB | Server name, port 3306 | `SELECT * FROM sales` |
+| **CSV** | | `/files` | `SELECT * FROM read_csv('sales.csv')` |
+| **Excel** | | `/files` | `SELECT * FROM read_xlsx('sales.xlsx', sheet = 'Sales', header = true)` |
+| **Parquet** | | `/files` | `SELECT * FROM read_parquet('sales.parquet')` |
+
+- A database on the same computer has the server name `host.docker.internal`.
+- Files go into the folder `files/`, or the one you set as `FILES_DIR`. A folder on the web works too, as an address that starts with `https://`.
+- Use a database account that can only read. OpenPBI keeps its password encrypted.
+- The SQL Server connection is encrypted, but OpenPBI cannot check yet that it talks to the right server. Over the internet, use a VPN.
+
+### Good to know
+
+- People see new rows only when every table is loaded and all calculated columns are done. If something fails, they keep the old rows.
+- Before the first refresh, OpenPBI checks that it calculates the same values as Power BI Desktop.
+- The website has to be running. It makes up for a missed time when it starts again.
+- Refreshes run one after another, each for at most 30 minutes. Every refresh loads all rows. Incremental refresh is not used.
+- With an email service, you get an email when a scheduled refresh starts to fail.
+- DirectQuery is not supported. For fresh numbers, refresh every hour, or by button.
+
+## Publish from GitHub, CI/CD for PBIP
+
+Keep your reports as PBIP projects in a GitHub repository. A push updates the report on your server. OpenPBI asks GitHub for news every 5 minutes, so you need no webhook, no open port and no build script.
+
+```mermaid
+flowchart LR
+  A["Power BI Desktop<br>save as PBIP"] -->|git push| B["GitHub<br>review and merge"]
+  D["Database"] -->|GitHub Action| B
+  B -->|every 5 minutes| C{"OpenPBI<br>checks the commit"}
+  C -->|fine| E["New version online"]
+  C -->|cannot be read| F["Old version stays"]
+  C -->|changes who sees what| G["Waits for an<br>administrator"]
+```
+
+### Set it up
+
+1. In Power BI Desktop, choose **File, Save as**, and the type **Power BI project (.pbip)**.
+2. Push the folder to a GitHub repository. One repository can hold several projects:
+
+   ```text
+   sales-reports/
+   ├── Sales overview.pbip
+   ├── Sales overview.Report/
+   ├── Sales overview.SemanticModel/
+   └── data/
+       └── sales.csv
+   ```
+
+3. In OpenPBI, open **Settings, GitHub**, and select **Connect a repository**:
+
+   | Field | What to enter |
+   |:--|:--|
+   | Repository | `owner/name` |
+   | Branch | The branch to publish, or empty for the main one |
+   | Token | Only for a private repository: a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for this one repository, with **Contents: Read-only** |
+   | Workspace | Where the reports go. A report with the same name there gets the new versions |
+
+4. Select **Publish** beside each project.
+
+<p align="center"><img src="media/github.jpg" alt="Settings, GitHub: a connected repository with three projects, two of them published" width="820"></p>
+
+### What a push does
+
+| You push | OpenPBI does |
+|:--|:--|
+| A new design, measure or page | Publishes a new version |
+| New CSV, Excel or Parquet files | Refreshes every report that reads them |
+| Something that cannot be read | Keeps the old version and shows why |
+| A change to roles, or to formulas they could depend on | Waits until an administrator selects **Approve and publish** |
+| A new query for a saved connection | Waits for an administrator too |
+| A revert of the last commit | Goes back to the design before |
+
+### Where the rows come from
+
+A PBIP project normally has no data in Git. OpenPBI takes the rows of each table from the first of these that fits:
+
+1. The query you saved for it. Select **Rows** beside the project to see or change it
+2. The saved data of Power BI Desktop, `.pbi/cache.abf`, if you commit it. Desktop's own `.gitignore` leaves it out
+3. A CSV, Excel or Parquet file in the repository that has the name used in Power Query
+4. A connection under **Settings, Data refresh** to the same server and database
+5. Values typed into the model
+6. The rows of the version before
+
+Numbers 3 and 4 work for tables with simple Power Query steps. For others, write the query yourself under **Rows**.
+
+So the design can come from GitHub while the rows come from your database on a [schedule](#refresh-data-on-a-schedule).
+
+### Refresh data with a GitHub Action
+
+If OpenPBI cannot reach your data, let GitHub fetch it. This workflow runs your own script every morning and commits the new file. OpenPBI then refreshes the report. Save it as `.github/workflows/data.yml` in the repository of your reports:
+
+```yaml
+name: New data
+on:
+  schedule:
+    - cron: "0 5 * * *" # every day at 05:00 UTC
+  workflow_dispatch: # adds a button to run it by hand
+permissions:
+  contents: write
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python scripts/get_sales.py # your script. It writes data/sales.csv
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet || git commit -m "New data"
+          git push
+```
+
+> [!IMPORTANT]
+> Protect the branch: whoever can push to it can change the report. Everyone who can read the repository can also read the data files in it, whatever roles the report has.
+
+## Row-level security
+
+Roles decide which rows a person sees. You make them in Power BI Desktop, and OpenPBI applies them on the server to every visual.
+
+<table>
+  <tr>
+    <td width="36%"><img src="media/roles.jpg" alt="Choosing people: Ana has the role Europe, Ben the role By email, and Chidi has no role and sees nothing"></td>
+    <td width="64%"><img src="media/view-as.jpg" alt="View as: the report as Ben sees it, with Africa and Asia only"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Who is in which role</b></td>
+    <td align="center"><b>View as: what Ben sees</b></td>
+  </tr>
+</table>
+
+### Set it up
+
+1. In Power BI Desktop, open **Modeling, Manage roles**, and make a role. Two common filters:
+
+   | Kind | Table | Filter |
+   |:--|:--|:--|
+   | One role for each region | `Store` | `[Region] = "Europe"` |
+   | One role for everyone, by email address | `Access` | `[Email] = USERPRINCIPALNAME()` |
+
+   For the second one, `Access` is your own table with an email address and what that person may see. It needs a relationship that filters your data.
+
+2. Import the report, or push it to GitHub.
+3. **Share** the report with people as viewers.
+4. In **Settings, Row-level security**, choose the report and put people in roles.
+5. Open the report and check each role with **View as**. Compare it with **View as** in Power BI Desktop.
+
+### Who sees what
+
+| Person | Sees |
+|:--|:--|
+| Viewer in one role | The rows of that role |
+| Viewer in several roles | The rows of all these roles together |
+| Viewer in no role | Nothing, until you choose a role |
+| Editor or administrator | All rows |
+
+`USERPRINCIPALNAME()` and `USERNAME()` give the email address the person signed in with. A new version is refused when a role that people are in is missing from it. Object-level security, which hides whole tables or columns, is not supported.
 
 ## Sign-up and email
 
@@ -118,7 +382,7 @@ A forgotten password works the same way, with a new code.
 *With an email service.* Choose one under Settings, Sign-up and email, and select **Test and save**. OpenPBI sends you a test email and saves the settings only if the service accepted it. From then on, codes and notices about shared reports go out by email.
 
 | Service | Good for | What you need |
-|---|---|---|
+|:--|:--|:--|
 | Gmail | Starting out, no domain of your own | 2-Step Verification, then an [app password](https://myaccount.google.com/apppasswords). Your normal password does not work. About 500 emails a day |
 | Brevo | A free service, 300 emails a day | A confirmed sender, and the login and SMTP key from [SMTP and API](https://app.brevo.com/settings/keys/smtp) |
 | Resend | Sending from your own domain | The domain confirmed under [Domains](https://resend.com/domains), and an [API key](https://resend.com/api-keys) |
@@ -129,7 +393,7 @@ The page shows the steps for each service. The limits were checked in December 2
 
 **Supabase is not needed.** Accounts are stored on your server. Supabase's built-in email sends only to members of your own Supabase project, so it would need one of the services above as well.
 
-If no code arrives, look in the spam folder, then select Test and save again: the page shows what the email server answered. If you are the only administrator, email does not work and you forgot your password, set a new password with the command in the table above.
+If no code arrives, look in the spam folder, then select Test and save again: the page shows what the email server answered. If you are the only administrator, email does not work and you forgot your password, set a new password with the command under [Commands you will need](#commands-you-will-need).
 
 ## Update
 
@@ -175,7 +439,7 @@ npm start
 ```
 
 | Command | What it does |
-|---|---|
+|:--|:--|
 | `npm run demo` | Adds a report with invented data |
 | `npm run import -- "path/to/report.pbix"` | Publishes a file without the browser |
 | `npm test` | Runs the tests |
@@ -191,6 +455,8 @@ To restore, stop the website, remove the old `data` folder, and copy what is in 
 - Models with calculation groups, when they come from GitHub
 - Custom visuals that load something from another website, such as map tiles, and visuals from AppSource whose file is not in the report
 - Files over 100 MB
+- Sign-in with Microsoft, email subscriptions, and export for viewers
+- Object-level security
 - Make very complex measures quick. They run apart from the website, so other reports stay fast, but a visual that needs more than 60 seconds shows a message instead. Plan 4 GB of memory for reports like that
 
 Known gaps in the drawing: maps have no street background, forecasts use an own calculation and can differ from Desktop by some percent, anomalies are left out, text that Microsoft's analysis writes in a smart narrative is replaced by a note, and bookmarks do not change filters.

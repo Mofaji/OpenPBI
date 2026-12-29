@@ -12,6 +12,7 @@
 .venv
 certs
 data
+docs
 files
 media
 node_modules
