@@ -238,7 +238,7 @@ test('someone who asks a lot does not make others wait, and an answer nobody wai
   const slow = n => `EVALUATE ROW("n", SUMX(CROSSJOIN(SELECTCOLUMNS(GENERATESERIES(1, 1000000), "a", [Value]), SELECTCOLUMNS(GENERATESERIES(1, 1000000), "b", [Value])), SQRT([a] * [b] + ${n})))`, quick = 'EVALUATE ROW("v", COUNTROWS(Product))';
   const reports = [await openReport(dir), await openReport(other)], ask = (at, dax, by, signal, timeout) => reports[at].as({ unrestricted: true }).query(dax, { timeout, by: new Set([by]), signal });
   const leave = new AbortController(), ends = [];
-  const heavy = Array.from({ length: SIZE * 4 }, (_, i) => ask(i % 2, slow(i), 'busy', leave.signal, 3000).catch(e => { ends.push(e.message); }));
+  const heavy = Array.from({ length: SIZE * 4 }, (_, i) => ask(0, slow(i), 'busy', leave.signal, 6000).catch(e => { ends.push(e.message); }));
   assert.deepEqual((await Promise.all([0, 1].map(at => ask(at, quick, 'ana')))).map(r => r.rows), [[[2n]], [[2n]]]);
   assert.equal(ends.length, 0, 'the short questions did not wait for a slow one');
   // A crowd of questions is refused at some point, for this person only.

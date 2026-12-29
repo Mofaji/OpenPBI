@@ -5,7 +5,7 @@ import { availableParallelism } from 'node:os';
 import path from 'node:path';
 
 export const SIZE = Number(process.env.OPENPBI_WORKERS) || Math.max(2, Math.min(4, availableParallelism() - 1));
-// One report never gets all processes, and one person neither. A process holds a few reports open and closes the one it used least recently.
+// One person never gets all processes, and one report only when somebody would have to wait for another person. A process holds a few reports open and closes the one it used least recently.
 const EACH = Math.max(1, SIZE - 1), OPEN = 3, WAITING = 2000, IDLE = 10 * 60e3; // a process without work ends and gives its memory back
 const pool = globalThis.__openpbiPool ??= (() => {
   const made = { workers: new Set(), queue: [], served: new Map(), turn: 0 };
@@ -58,8 +58,9 @@ function next() {
     const least = (people, of) => people.size ? Math.min(...[...people].map(of)) : 0, running = person => busy.filter(w => w.job.by.has(person)).length;
     let best = null;
     for (const job of pool.queue) {
-      if (busy.filter(w => w.job.task.data === job.task.data).length >= EACH) continue;
       const rank = [least(job.by, running), least(job.by, person => pool.served.get(person) ?? 0)];
+      // Somebody with nothing running does not wait for the slow questions of another person about the same report.
+      if ((rank[0] || !job.by.size) && busy.filter(w => w.job.task.data === job.task.data).length >= EACH) continue;
       if (rank[0] < EACH && (!best || rank[0] < best.rank[0] || (rank[0] === best.rank[0] && rank[1] < best.rank[1]))) best = { job, rank };
     }
     if (!best) return;
