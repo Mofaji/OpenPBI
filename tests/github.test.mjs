@@ -221,7 +221,8 @@ test('a table that says who may see what: its first rows come with the approved 
   await idle();
   post.close(); saveSetting('smtp', {});
   assert.equal(mails.length, 1, 'one email for one change');
-  assert.match(mails[0], /To: admin@example\.com\n[^]*Subject: Rows wait for your approval: Shop\n[^]*Access keeps the rows from before[^]*\/settings\/refresh\/shop/);
+  // An email breaks its long lines, and marks each break with "=".
+  assert.match(mails[0].replaceAll('=\n', ''), /To: admin@example\.com\n[^]*Subject: Rows wait for your approval: Shop\n[^]*Access keeps the rows from before[^]*\/settings\/refresh\/shop/);
   assert.ok(!/eve@|ben@/.test(mails[0]));
   await actRefresh(admin, { action: 'approveRows', id: 'shop', hashes: describe('shop').held.map(h => h.hash) });
   await idle();
