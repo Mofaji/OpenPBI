@@ -29,7 +29,7 @@
 </p>
 
 > [!NOTE]
-> This is version 0.1, for trying out. It calculates with an engine of its own, not Microsoft's. [Compare your measures](#check-your-numbers) with Power BI Desktop before people rely on them.
+> This is version 0.2, for trying out. It calculates with an engine of its own, not Microsoft's. [Compare your measures](#check-your-numbers) with Power BI Desktop before people rely on them.
 
 ## What you get
 
