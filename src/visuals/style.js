@@ -73,7 +73,9 @@ export function pick(list = [], state, { col, row, data } = {}) {
   const rank = e => (e.match ? 4 : 0) + (e.col !== undefined ? 2 : 0) + (e.id === undefined ? 0 : e.id === 'default' ? 0.25 : 0.5);
   const fits = e => (e.id === undefined || e.id === 'default' || e.id === state) && (e.col === undefined || e.col === col) && (!e.match || (row && Object.entries(e.match).every(([i, v]) => same(row['p' + i], v))));
   const out = {};
-  for (const e of list.filter(fits).sort((a, b) => rank(a) - rank(b))) for (const [k, v] of Object.entries(data ? fill(e, data, row) : e)) if (v !== undefined) out[k] = v;
+  for (const e of list.filter(fits).sort((a, b) => rank(a) - rank(b))) for (const [k, v] of Object.entries(data ? fill(e, data, row) : e))
+    if (typeof v === 'string' && /Precision$/.test(k) && Number.isNaN(parseFloat(v))) delete out[k]; // 'Auto': no number of decimal places, and also not the one that is set for all
+    else if (v !== undefined) out[k] = v;
   return out;
 }
 

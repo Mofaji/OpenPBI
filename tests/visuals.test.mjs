@@ -156,6 +156,15 @@ test('numbers and names as labels', () => {
   delete globalThis.document;
 });
 
+// Desktop can write 'Auto' for the number of decimal places.
+test('"Auto" decimal places are the same as none', () => {
+  assert.deepEqual(pick([{ labelPrecision: 'Auto', secLabelPrecision: 'Auto', show: true }]), { show: true });
+  assert.deepEqual(pick([{ labelPrecision: 2, show: true }, { col: 1, labelPrecision: 'Auto' }], undefined, { col: 1 }), { show: true, col: 1 }, 'one series can take back what is set for all');
+  assert.deepEqual([pick([{ labelPrecision: 'Auto' }, { col: 1, labelPrecision: 2 }], undefined, { col: 1 }).labelPrecision, pick([{ labelPrecision: 0 }]).labelPrecision], [2, 0]);
+  const said = precision => { const l = pick([{ labelPrecision: precision }]); return [25000, 954].map(n => display(n, { format: '#,0', precision: l.labelPrecision })); };
+  assert.deepEqual(said('Auto'), said(undefined)); assert.deepEqual(said('Auto'), ['25K', '954']);
+});
+
 test('formatting that depends on data', () => {
   const rule = { $rules: [{ when: { op: 'Comparison', sign: 1, left: { $b: 0, row: true }, right: 10 }, then: 'green' }], otherwise: 'red' };
   assert.equal(fill(rule, {}, { b0: 11 }), 'green');
