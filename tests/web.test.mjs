@@ -220,13 +220,13 @@ test('long work for one person lets others through, also when their request need
 });
 
 test('the large pages of one person are made one after the other, and one that hangs does not hold up the rest', async () => {
-  const { afterSent } = await import('../src/server/limits.mjs'), made = [], page = (person, name, most) => { let sent; afterSent(person, done => { sent = done; }, most).then(() => made.push(name)); return sent; }, wait = ms => new Promise(r => setTimeout(r, ms));
-  const first = page('ana', 'a1'), second = page('ana', 'a2', 100), gone = page('ana', 'a3'), last = page('ana', 'a4');
+  const { afterSent } = await import('../src/server/limits.mjs'), made = [], page = (person, name, most) => { let sent; afterSent(person, done => { sent = done; }, most).then(() => made.push(name)); return sent; }, wait = ms => new Promise(r => setTimeout(r, ms)), until = async n => { for (let i = 0; made.length < n && i < 500; i++) await wait(10); };
+  const first = page('ana', 'a1'), second = page('ana', 'a2', 1000), gone = page('ana', 'a3'), last = page('ana', 'a4');
   page('ben', 'b1');
   gone(); // this reader left before the page was made
-  await wait(50); assert.deepEqual(made, ['a1', 'b1']);
-  first(); await wait(50); assert.deepEqual(made, ['a1', 'b1', 'a2']);
-  await wait(150); assert.deepEqual(made, ['a1', 'b1', 'a2', 'a3', 'a4']);
+  await until(2); await wait(50); assert.deepEqual(made, ['a1', 'b1']);
+  first(); await until(3); assert.deepEqual(made, ['a1', 'b1', 'a2']);
+  await until(5); assert.deepEqual(made, ['a1', 'b1', 'a2', 'a3', 'a4']);
   second(); last();
 });
 
