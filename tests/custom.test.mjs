@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import { PHASE_PRODUCTION_BUILD } from 'next/constants.js';
 import config from '../next.config.mjs';
 import { PROJECT_FILE } from '../src/app/post.js';
@@ -100,6 +101,24 @@ test('the frame of a custom visual has no way out, and other pages cannot be fra
   assert.equal(policy('/:path*')['frame-ancestors'], "'none'"); assert.equal(policy('/:path*')['frame-src'], "'self'");
   assert.match(fs.readFileSync('src/visuals/Custom.jsx', 'utf8'), /sandbox="allow-scripts"/);
   for (const good of ['A.Report/CustomVisuals/x1/resources/x1.pbiviz.json']) assert.ok(PROJECT_FILE.test(good));
+});
+
+// The page runs here with stand-ins for the parts of a browser that make elements. Each gives back the name that it was asked for.
+test('the page of a custom visual makes no link, and takes HTML only where the browser checks all of it at once', () => {
+  const run = `class Node {} class Element extends Node { setHTML() {} setHTMLUnsafe() {} streamHTML() {} streamHTMLUnsafe() {} insertAdjacentHTML() {} get innerHTML() {} get outerHTML() {} }
+    class CharacterData extends Node { afterHTML() {} streamAfterHTML() {} appendData() {} } class DocumentFragment extends Node { appendHTML() {} } class ShadowRoot extends DocumentFragment { get innerHTML() {} }
+    class Document extends Node { static parseHTML() {} static parseHTMLUnsafe() {} createElement(tag) { return tag; } createElementNS(space, tag) { return tag; } write() {} writeln() {} } class HTMLDocument extends Document { write() {} }
+    class DOMImplementation { createDocument(space, tag) { return tag; } createHTMLDocument() {} } class CustomElementRegistry { define() {} } class XSLTProcessor {} class RTCPeerConnection {}
+    Object.assign(globalThis, { Node, Element, CharacterData, DocumentFragment, ShadowRoot, Document, HTMLDocument, DOMImplementation, CustomElementRegistry, XSLTProcessor, RTCPeerConnection, window: globalThis, addEventListener() {} });
+    Object.defineProperty(globalThis, 'localStorage', { get() { throw new Error('not in this frame'); }, configurable: true });
+    ${/<script>([\s\S]*)<\/script>/.exec(fs.readFileSync('public/visual.html', 'utf8'))[1]}
+    ;({ page: new Document(), maker: new DOMImplementation(), gone: ['XSLTProcessor', 'RTCPeerConnection'].filter(n => n in globalThis), left: [Element, CharacterData, DocumentFragment, ShadowRoot, Document, HTMLDocument].flatMap(c => [...Object.getOwnPropertyNames(c), ...Object.getOwnPropertyNames(c.prototype)]).filter(n => /HTML|write/.test(n)).sort().join(' ') })`;
+  const { page, maker, gone, left } = vm.runInNewContext(run);
+  for (const tag of ['link', 'LINK', 'a:Link', 'iframe', 'object']) assert.deepEqual([page.createElement(tag), page.createElementNS('x', tag), maker.createDocument('x', tag)], Array(3).fill('x-not-here'), tag);
+  let asked = 0;
+  assert.equal(maker.createDocument('x', { toString: () => asked++ ? 'link' : 'div' }), 'div', 'the name is read once');
+  assert.deepEqual([maker.createDocument(null, null), maker.createDocument('x', 'svg'), page.createElement('div')], [null, 'svg', 'div'], 'the rest is as before');
+  assert.equal(left, 'innerHTML innerHTML insertAdjacentHTML outerHTML parseHTMLUnsafe setHTMLUnsafe'); assert.deepEqual([...gone], []);
 });
 
 test('a click takes the filters of the clicked visual along, but not one on a measure', () => {

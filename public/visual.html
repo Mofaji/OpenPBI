@@ -26,14 +26,20 @@ li { list-style: none; font-size: 12px; }
   const TAG = own(/<(\/?)((?:[^\s<>\/"'=]+:)?)(link|iframe|frame|object|embed|fencedframe|portal)(?=[\s\/>])/gi), ENTITY = own(/<!ENTITY/gi);
   const tame = html => apply(replace, apply(replace, html, [TAG, (all, end, prefix, name) => '<' + end + (apply(toLowerCase, name, []) === 'link' && !prefix ? 'wbr' : 'x-' + prefix + name)]), [ENTITY, '<!NO']);
   window.trustedTypes?.createPolicy('default', { createHTML: (text, type, sink) => sink === 'HTMLIFrameElement srcdoc' ? '' : tame(text), createScript: text => text, createScriptURL: text => text });
-  for (const [name, at] of [['createElement', 0], ['createElementNS', 1]]) {
-    const real = Document.prototype[name];
-    defineProperty(Document.prototype, name, { value: function (...given) { const tag = given[at] = '' + given[at]; let i = tag.length; while (i && tag[i - 1] !== ':') i--; if (BANNED[apply(toLowerCase, apply(slice, tag, [i]), [])]) given[at] = 'x-not-here'; return apply(real, this, given); }, enumerable: true });
+  for (const [{ prototype }, name, at] of [[Document, 'createElement', 0], [Document, 'createElementNS', 1], [DOMImplementation, 'createDocument', 1]]) {
+    const real = prototype[name];
+    defineProperty(prototype, name, { value: function (...given) {
+      if (given[at] !== null) { const tag = given[at] = '' + given[at]; let i = tag.length; while (i && tag[i - 1] !== ':') i--; if (BANNED[apply(toLowerCase, apply(slice, tag, [i]), [])]) given[at] = 'x-not-here'; } // null: a document without a first element
+      return apply(real, this, given);
+    }, enumerable: true });
   }
   const { define } = CustomElementRegistry.prototype;
   defineProperty(CustomElementRegistry.prototype, 'define', { value: function (name, made) { return apply(define, this, [name, made]); }, enumerable: true }); // no { extends: 'link' }
   delete window.XSLTProcessor;
-  for (const owner of [Element.prototype, ShadowRoot.prototype, Document.prototype, Document]) for (const name of Object.getOwnPropertyNames(owner)) if (/HTML/.test(name) && !/^(inner|outer|insertAdjacent)HTML$|Unsafe$/.test(name)) delete owner[name]; // setHTML and what follows it does not go through the policy
+  // These five go through the policy, each with all of its text. The others do not (setHTML and what follows it), or take a tag in two halves (write, the streams), and browsers add more of them: on elements, on texts, on documents.
+  const WHOLE = { __proto__: null, innerHTML: 1, outerHTML: 1, insertAdjacentHTML: 1, setHTMLUnsafe: 1, parseHTMLUnsafe: 1 };
+  for (const kind of Object.getOwnPropertyNames(window)) if (/^[A-Z]/.test(kind) && (window[kind] === Node || window[kind]?.prototype instanceof Node))
+    for (const owner of [window[kind], window[kind].prototype]) for (const name of Object.getOwnPropertyNames(owner)) if (/HTML|^write/.test(name) && !WHOLE[name]) delete owner[name];
   for (const name of Object.getOwnPropertyNames(window)) if (/rtc/i.test(name)) delete window[name];
 })();
 addEventListener('message', function start(event) {
