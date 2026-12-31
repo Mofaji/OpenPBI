@@ -119,6 +119,8 @@ Open a workspace and select **Import**. Choose a `.pbix` file or the folder of a
 docker compose run --rm app npm run demo
 ```
 
+The report must be in Microsoft's newer format, PBIR. If OpenPBI says that a file uses the old report layout, open it in Power BI Desktop, change something small, save it, and import it again. Desktop from September 2026 or later then [writes the new format by itself](https://learn.microsoft.com/en-us/power-bi/developer/projects/projects-report#convert-existing-report-to-pbir). In an older Desktop, first switch on the PBIR format under **File, Options and settings, Options, Preview features**.
+
 ### 4. Open it to your team, with https
 
 You need a computer or small server that stays on, a name for it such as `reports.example.com` that leads to it, and ports 80 and 443 free. Nginx adds https and is included.
@@ -469,7 +471,7 @@ The backup holds all report data and the key for saved passwords. Keep it as saf
 
 ## Without Docker
 
-You need Node 22.12 or newer and Python 3.11.
+You need Node 22.13 or newer and Python 3.11.
 
 ```bash
 npm ci
@@ -497,6 +499,7 @@ To restore, stop the website, remove the old `data` folder, and copy what is in 
 - DirectQuery, live connections, composite models, paginated reports, Copilot, Python and R visuals
 - Models with calculation groups, when they come from GitHub
 - Custom visuals that load something from another website, such as map tiles, and visuals from AppSource whose file is not in the report
+- Reports in the old layout from before PBIR, until Desktop has [saved them again](#3-add-a-report)
 - Files over 100 MB
 - Sign-in with Microsoft, email subscriptions, and export for viewers
 - Object-level security
