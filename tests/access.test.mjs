@@ -10,7 +10,7 @@ import path from 'node:path';
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-')), salt = crypto.randomBytes(16), OLD = `${salt.toString('hex')}:${crypto.scryptSync('the old password', salt, 64).toString('hex')}`;
 Object.assign(process.env, { OPENPBI_DATA: DATA, PUBLIC_URL: 'http://127.0.0.1:3000', SESSION_SECRET: 'x'.repeat(64), ADMIN_EMAIL: 'Boss@example.com', ADMIN_PASSWORD_HASH: OLD });
 const { getAuth, OPEN_PATHS, sameOrigin } = await import('../src/server/auth.mjs');
-const { act, openFor, recent, reportRole, sharedWith, workspace, workspaces, publish } = await import('../src/server/library.mjs');
+const { act, inTurn, openFor, place, recent, reportRole, rolesInUse, sharedWith, workspace, workspaces, publish } = await import('../src/server/library.mjs');
 const { count } = await import('../src/server/limits.mjs');
 const { codes } = await import('../src/server/mail.mjs');
 const { all, db, log, one, run, saveSetting, seal, unseal } = await import('../src/server/store.mjs');
@@ -188,6 +188,61 @@ test('who may do what', async () => {
   run("INSERT INTO log VALUES (?, 'x', 'More than a year ago')", Date.now() - 366 * 864e5);
   log('boss@example.com', 'Something new');
   assert.equal(one("SELECT 1 AS yes FROM log WHERE by = 'x'"), undefined);
+});
+
+test('one workspace never has two reports with the same name, because an upload goes to the report with its name', async () => {
+  const boss = person('boss@example.com'), taken = /already a report with this name/;
+  run("INSERT INTO report VALUES ('n1', 'general', NULL, 'Budget', NULL), ('n2', 'general', NULL, 'Costs', NULL)");
+  await assert.rejects(act(boss, { action: 'renameReport', id: 'n2', name: 'BUDGET' }), taken);
+  await act(boss, { action: 'renameReport', id: 'n1', name: 'budget' }); // its own name, in other letters
+  const { id: other } = await act(boss, { action: 'addWorkspace', name: 'Other' });
+  await act(boss, { action: 'moveReport', id: 'n1', workspace: other, folder: null });
+  await act(boss, { action: 'renameReport', id: 'n2', name: 'Budget' });
+  await assert.rejects(act(boss, { action: 'moveReport', id: 'n1', workspace: 'general', folder: null }), taken);
+  await act(boss, { action: 'removeReport', id: 'n2' });
+  await act(boss, { action: 'moveReport', id: 'n1', workspace: 'general', folder: null });
+  await assert.rejects(act(boss, { action: 'restoreReport', id: 'n2' }), taken);
+  assert.equal(place(boss, 'BUDGET', { workspace: 'general' }).id, 'n1');
+  run("INSERT INTO report VALUES ('n3', 'general', NULL, 'Budget', NULL)"); // two from the time before this rule
+  assert.throws(() => place(boss, 'budget', { workspace: 'general' }), /two reports with this name/);
+  run("DELETE FROM report WHERE id IN ('n1', 'n2', 'n3')");
+});
+
+test('uploads of one report wait for each other', async () => {
+  const seen = [], work = (name, ms, fails) => async () => { seen.push('+' + name); await new Promise(r => setTimeout(r, ms)); seen.push('-' + name); if (fails) throw new Error(name); return name; };
+  const [a, b, c] = await Promise.allSettled([inTurn('x', work('a', 60, true)), inTurn('x', work('b', 1)), inTurn('y', work('c', 1))]);
+  assert.deepEqual([a.reason.message, b.value, c.value], ['a', 'b', 'c']);
+  assert.deepEqual(seen, ['+a', '+c', '-c', '-a', '+b', '-b']);
+});
+
+test('a first upload that fails gives its place back, unless a project from GitHub took it meanwhile', async () => {
+  const boss = person('boss@example.com'), rows = name => all('SELECT id FROM report WHERE name = ?', name).length, upload = name => assert.rejects(publish(boss, path.join(DATA, 'none.pbix'), name, { workspace: 'general' }));
+  await upload('Fresh');
+  assert.equal(rows('Fresh'), 0);
+  const failed = upload('Shared');
+  await new Promise(r => setImmediate(r));
+  run("INSERT INTO project (report, repo, path) VALUES ('shared', 'x', 'Shared')");
+  await failed;
+  assert.equal(rows('Shared'), 1);
+  run("DELETE FROM report WHERE id = 'shared'"); run("DELETE FROM project WHERE report = 'shared'");
+  // Without a place it would turn up in the workspace that every report without one goes to.
+  assert.throws(() => rolesInUse('shared'), /was removed/);
+});
+
+test('who loses a report because it moved has no role in it when they get it again', async () => {
+  const boss = person('boss@example.com'), ana = person('ana@example.com'), eve = person('eve@example.com'), left = () => all("SELECT email, role FROM member WHERE report = 'm1' ORDER BY email").map(m => `${m.email} ${m.role}`);
+  const { id: from } = await act(boss, { action: 'addWorkspace', name: 'From' }), { id: to } = await act(boss, { action: 'addWorkspace', name: 'To' });
+  run("INSERT INTO report VALUES ('m1', ?, NULL, 'Moves', NULL)", from);
+  for (const [kind, id, email] of [['workspace', from, ana.email], ['workspace', from, eve.email], ['report', 'm1', eve.email]]) await act(boss, { action: 'share', kind, id, email, role: 'viewer' });
+  run("INSERT INTO member VALUES ('m1', 'North', ?), ('m1', 'South', ?)", ana.email, eve.email);
+  await act(boss, { action: 'moveReport', id: 'm1', workspace: to, folder: null });
+  assert.deepEqual(left(), [`${eve.email} South`], 'Eve can still open it, because it is shared with her by itself');
+  await act(boss, { action: 'share', kind: 'workspace', id: to, email: ana.email, role: 'viewer' });
+  run("INSERT INTO member VALUES ('m1', 'North', ?)", ana.email);
+  await act(boss, { action: 'removeReport', id: 'm1' });
+  await act(boss, { action: 'removeWorkspace', id: to }); // what is deleted in it moves to the first workspace
+  assert.deepEqual(left(), [`${eve.email} South`]);
+  run("DELETE FROM report WHERE id = 'm1'"); run("DELETE FROM member WHERE report = 'm1'"); run("DELETE FROM access WHERE target = 'm1'");
 });
 
 test('a report with row-level roles opens only for people who can edit it', async () => {

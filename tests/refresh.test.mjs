@@ -337,6 +337,14 @@ test('a refused version does not answer for the one that comes after it', async 
   report.close();
 });
 
+test('who is in a role counts at the moment when a new version goes live', async () => {
+  const { adoptVersion } = await import('../src/server/reports.mjs'), folder = path.join(home, 'late'), live = path.join(DATA, 'reports', 'late', 'v1');
+  fs.cpSync(dir, folder, { recursive: true }); fs.mkdirSync(path.dirname(live), { recursive: true });
+  let open;
+  await assert.rejects(adoptVersion(folder, { id: 'late', name: 'Late' }, () => { open = globalThis.__openpbiReports.has(live); return ['North']; }), /no longer has the role North/);
+  assert.equal(open, true, 'asked after the version was opened, not before');
+});
+
 test('a process holds a few reports open, not every report that was ever read', async () => {
   const { openReport } = await import('../src/engine/pool.mjs'), dirs = Array.from({ length: 5 }, (_, i) => path.join(home, `many${i}`));
   for (const d of dirs) fs.cpSync(dir, d, { recursive: true });

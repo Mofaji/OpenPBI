@@ -106,8 +106,8 @@ const nextVersion = home => 'v' + (1 + Math.max(0, ...fs.readdirSync(home).map(d
 export const desktopRefresh = folder => { const { refreshed } = JSON.parse(fs.readFileSync(path.join(folder, 'sources.json'), 'utf8')); return refreshed && { refreshed }; };
 
 // PBIX, .pbip or project folder on disk -> next version of report `id`, made live.
-// needs: roles that people are in, which the new version must have too. tell({ text, percent }) hears how far it is.
-export async function importReport(file, name, id, { needs = [], tell = () => {} } = {}) {
+// needs(): roles that people are in, which the new version must have too. tell({ text, percent }) hears how far it is.
+export async function importReport(file, name, id, { needs = () => [], tell = () => {} } = {}) {
   const home = path.join(ROOT, id);
   fs.mkdirSync(home, { recursive: true });
   const live = nextVersion(home);
@@ -133,7 +133,7 @@ async function makeLive(info, needs) {
   const { id, live } = info, home = path.join(ROOT, id);
   // A version that does not open, or that would show people more than before, never goes live. The one before it stays.
   try {
-    const roles = (await load(info)).engine.bim.model.roles?.map(r => r.name) ?? [], gone = needs.filter(r => !roles.includes(r));
+    const roles = (await load(info)).engine.bim.model.roles?.map(r => r.name) ?? [], gone = needs().filter(r => !roles.includes(r));
     if (gone.length) throw new UserError(`This file no longer has the role ${gone.join(', ')}, and there are people in it. Take them out of the role first, or add the role to the file again.`);
     info.roles = roles;
   } catch (e) {

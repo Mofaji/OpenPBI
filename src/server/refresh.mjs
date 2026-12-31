@@ -239,7 +239,7 @@ async function publishNext(id, next, saved, tell) {
   fs.rmSync(path.join(folder, 'saved'), { recursive: true, force: true, maxRetries: 3 });
   tell({ text: 'Opening the report', percent: 98 });
   const name = one('SELECT name FROM report WHERE id = ?', id).name;
-  await adoptVersion(folder, { id, name, ...(queried ? { refreshed: new Date().toISOString() } : committed || (info?.refreshed && { refreshed: info.refreshed })) }, rolesInUse(id));
+  await adoptVersion(folder, { id, name, ...(queried ? { refreshed: new Date().toISOString() } : committed || (info?.refreshed && { refreshed: info.refreshed })) }, () => rolesInUse(id));
   published(id, next.wanted, next.repo.commit_);
   prepare(id);
   return { rows, held, whole: true };

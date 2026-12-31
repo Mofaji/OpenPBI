@@ -92,22 +92,38 @@ export const noteOpened = (user, id) => run('INSERT INTO opened VALUES (?, ?, ?)
 // The roles of the live version with their filters, as text.
 const filters = id => { try { return JSON.stringify(JSON.parse(fs.readFileSync(path.join(ROOT, id, readInfo(id).live, 'model.json'), 'utf8')).model.roles ?? []); } catch { return null; } };
 // File on disk -> new report, or the next version of the report with that name in the workspace.
-export async function publish(user, file, name, where, tell) {
-  const { id, known } = place(user, name, where);
-  if (known) {
-    const before = filters(id), done = await importReport(file, name, id, { tell, needs: rolesInUse(id) });
+export const publish = (user, file, name, where, tell) => inTurn(JSON.stringify([where.workspace, name.toLowerCase()]), async () => {
+  const { id, known } = place(user, name, where), before = known && filters(id);
+  try {
+    const done = await importReport(file, name, id, { tell, needs: () => rolesInUse(id) });
     if (before && filters(id) !== before) log(user.email, `Changed the row-level security of the report "${name}" with a new file`);
     return done;
+  } catch (e) {
+    // Its place is free again, unless a project from GitHub took it meanwhile.
+    if (!known && !readInfo(id) && !one('SELECT 1 AS yes FROM project WHERE report = ?', id)) run('DELETE FROM report WHERE id = ?', id);
+    throw e;
   }
-  try { return await importReport(file, name, id, { tell }); } catch (e) { run('DELETE FROM report WHERE id = ?', id); throw e; }
+});
+// Work with the same key runs one after the other, also when the one before it failed.
+const turns = globalThis.__openpbiTurns ??= new Map();
+export function inTurn(key, work) {
+  const turn = (turns.get(key) ?? Promise.resolve()).then(work, work), done = () => { if (turns.get(key) === turn) turns.delete(key); };
+  turns.set(key, turn);
+  turn.then(done, done);
+  return turn;
 }
-export const rolesInUse = id => all('SELECT DISTINCT role FROM member WHERE report = ?', id).map(r => r.role);
+// The roles that a new version must have. Asked when it goes live, and a report that lost its place meanwhile never does: it would turn up in the first workspace.
+export function rolesInUse(id) {
+  if (!one('SELECT 1 AS yes FROM report WHERE id = ?', id)) throw new UserError('This report was removed meanwhile.');
+  return all('SELECT DISTINCT role FROM member WHERE report = ?', id).map(r => r.role);
+}
 // The report with this name in a workspace, or room for a new one -> { id, known }
 export function place(user, name, { workspace: target, folder }) {
   tidy();
   if (workspaceRole(user, target) !== 'editor' || !one('SELECT 1 AS yes FROM workspace WHERE id = ?', target)) refuse();
   if (folder && !one('SELECT 1 AS yes FROM folder WHERE id = ? AND workspace = ?', folder, target)) throw new UserError('This folder no longer exists.');
-  const known = one('SELECT id FROM report WHERE workspace = ? AND deleted IS NULL AND name = ? COLLATE NOCASE', target, name);
+  const [known, another] = all('SELECT id FROM report WHERE workspace = ? AND deleted IS NULL AND name = ? COLLATE NOCASE', target, name);
+  if (another) throw new UserError('There are two reports with this name in this workspace. Rename one of them first.');
   if (known) return { id: known.id, known: true };
   const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50).replace(/-+$/, '');
   if (!slug) throw new UserError('Give the file a name with letters or numbers.');
@@ -122,6 +138,10 @@ const isAdmin = user => user.admin, inWorkspace = (user, { id }) => workspaceRol
 const inItsWorkspace = (user, { id }) => { const r = one('SELECT workspace FROM report WHERE id = ?', id); return !!r && workspaceRole(user, r.workspace) === 'editor'; };
 const onFolder = (user, { id }) => { const f = one('SELECT workspace FROM folder WHERE id = ?', id); return !!f && workspaceRole(user, f.workspace) === 'editor'; };
 const onTarget = (user, { kind, id }) => kind === 'workspace' ? inWorkspace(user, { id }) : onReport(user, { id });
+// An upload goes to the report with its name, so a workspace has every name once.
+const alone = (workspace, name, id) => { if (one('SELECT 1 AS yes FROM report WHERE workspace = ? AND deleted IS NULL AND name = ? COLLATE NOCASE AND id != ?', workspace, name, id)) throw new UserError('There is already a report with this name in this workspace.'); };
+// Whoever lost a report because it moved, and gets it again later, starts without a role.
+const forget = id => run("DELETE FROM member WHERE report = ? AND email NOT IN (SELECT a.email FROM access a JOIN report r ON r.id = ? WHERE a.target = CASE a.kind WHEN 'report' THEN r.id ELSE r.workspace END)", id, id);
 
 // name -> [what the browser sends, who may do it, what happens]
 const ACTIONS = {
@@ -130,8 +150,10 @@ const ACTIONS = {
   removeWorkspace: [{ id: Id }, isAdmin, (user, { id }) => {
     if (id === HOME) throw new UserError('This workspace is always there. You can rename it.');
     if (one('SELECT 1 AS yes FROM report WHERE workspace = ? AND deleted IS NULL', id)) throw new UserError('Move or delete the reports in this workspace first.');
+    const deleted = all('SELECT id FROM report WHERE workspace = ?', id);
     run('UPDATE report SET workspace = ?, folder = NULL WHERE workspace = ?', HOME, id);
     run("DELETE FROM access WHERE kind = 'workspace' AND target = ?", id);
+    for (const r of deleted) forget(r.id);
     log(user.email, `Removed ${named('workspace', id)}`);
     run('DELETE FROM workspace WHERE id = ?', id);
   }],
@@ -139,15 +161,16 @@ const ACTIONS = {
   addFolder: [{ id: Id, name: Name }, inWorkspace, (_, { id, name }) => { const folder = crypto.randomUUID(); run('INSERT INTO folder VALUES (?, ?, ?)', folder, id, name); return { id: folder }; }],
   renameFolder: [{ id: Id, name: Name }, onFolder, (_, { id, name }) => { run('UPDATE folder SET name = ? WHERE id = ?', name, id); }],
   removeFolder: [{ id: Id }, onFolder, (_, { id }) => { run('DELETE FROM folder WHERE id = ?', id); }], // its reports move up to the workspace
-  renameReport: [{ id: Id, name: Name }, onReport, (_, { id, name }) => { run('UPDATE report SET name = ? WHERE id = ?', name, id); }],
+  renameReport: [{ id: Id, name: Name }, onReport, (_, { id, name }) => { alone(one('SELECT workspace FROM report WHERE id = ?', id).workspace, name, id); run('UPDATE report SET name = ? WHERE id = ?', name, id); }],
   moveReport: [{ id: Id, workspace: Id, folder: Id.nullable() }, (user, { id, workspace }) => { const from = one('SELECT workspace FROM report WHERE id = ?', id)?.workspace; return !!from && workspaceRole(user, from) === 'editor' && workspaceRole(user, workspace) === 'editor'; }, (user, { id, workspace, folder }) => {
     if (!one('SELECT 1 AS yes FROM workspace WHERE id = ?', workspace) || (folder && !one('SELECT 1 AS yes FROM folder WHERE id = ? AND workspace = ?', folder, workspace))) throw new UserError('This place no longer exists.');
-    const from = one('SELECT workspace FROM report WHERE id = ?', id).workspace;
-    if (from !== workspace) log(user.email, `Moved ${named('report', id)} from ${named('workspace', from)} to ${named('workspace', workspace)}`);
+    const { workspace: from, name } = one('SELECT workspace, name FROM report WHERE id = ?', id);
+    if (from !== workspace) { alone(workspace, name, id); log(user.email, `Moved ${named('report', id)} from ${named('workspace', from)} to ${named('workspace', workspace)}`); }
     run('UPDATE report SET workspace = ?, folder = ? WHERE id = ?', workspace, folder, id);
+    forget(id);
   }],
   removeReport: [{ id: Id }, inItsWorkspace, (_, { id }) => { run('UPDATE report SET deleted = ? WHERE id = ?', Date.now(), id); }],
-  restoreReport: [{ id: Id }, inItsWorkspace, (_, { id }) => { run('UPDATE report SET deleted = NULL WHERE id = ?', id); }],
+  restoreReport: [{ id: Id }, inItsWorkspace, (_, { id }) => { const { workspace, name } = one('SELECT workspace, name FROM report WHERE id = ?', id); alone(workspace, name, id); run('UPDATE report SET deleted = NULL WHERE id = ?', id); }],
   people: [{ kind: Kind, id: Id }, onTarget, (user, { kind, id }) => {
     const list = (kind, id) => all('SELECT a.email, a.role, u.name FROM access a LEFT JOIN user u ON u.email = a.email AND u.emailVerified = 1 WHERE a.kind = ? AND a.target = ? ORDER BY a.email', kind, id), above = kind === 'report' && one(`${SELECT} AND r.id = ?`, id);
     const secured = kind === 'report' ? [id] : all('SELECT id FROM report WHERE workspace = ? AND deleted IS NULL', id).map(r => r.id);
