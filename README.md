@@ -15,7 +15,8 @@
 
 <p align="center">
   <a href="#install-with-docker-compose"><b>Install</b></a> ·
-  <a href="#power-bi-service-and-openpbi-compared"><b>Compare</b></a> ·
+  <a href="#openpbi-compared-with-microsofts-products"><b>Compare</b></a> ·
+  <a href="#check-your-numbers"><b>Check your numbers</b></a> ·
   <a href="#refresh-data-on-a-schedule"><b>Scheduled refresh</b></a> ·
   <a href="#publish-from-github-cicd-for-pbip"><b>GitHub and CI/CD</b></a> ·
   <a href="#row-level-security"><b>Row-level security</b></a> ·
@@ -28,7 +29,7 @@
 </p>
 
 > [!NOTE]
-> This is version 0.1, for trying out. Compare your own reports with Power BI Desktop before people rely on them.
+> This is version 0.1, for trying out. It calculates with an engine of its own, not Microsoft's. [Compare your measures](#check-your-numbers) with Power BI Desktop before people rely on them.
 
 ## What you get
 
@@ -36,7 +37,7 @@
 |:--|:--|
 | **Reports** | Power BI's native visuals, with slicers, cross-filtering, drillthrough, bookmarks and tooltips |
 | **Custom visuals** | Those stored in the report file, each in a closed frame without access to the website or the network |
-| **People** | Accounts, workspaces, folders, and sharing by email address |
+| **People** | Accounts by invitation, workspaces, folders, sharing by email address, and a log of who got access |
 | **Row-level security** | The roles of your report, so everyone sees only their own rows |
 | **Scheduled refresh** | From PostgreSQL, SQL Server, MySQL, or CSV, Excel and Parquet files, every hour or every day |
 | **GitHub** | Push a PBIP project or new data, and the report updates itself |
@@ -56,36 +57,39 @@
 
 All pictures show reports with invented data.
 
-## Power BI service and OpenPBI compared
+## OpenPBI compared with Microsoft's products
 
-The Power BI service is Microsoft's website, app.powerbi.com. Both show reports made in Power BI Desktop.
+The Power BI service is Microsoft's website, app.powerbi.com. Power BI Report Server is Microsoft's software for your own server, and the closest to OpenPBI. All three show reports made in Power BI Desktop.
 
-| | Power BI service | OpenPBI |
-|:--|:--|:--|
-| **Where it runs** | Microsoft's cloud | Your own computer or server |
-| **Who may view** | Needs Pro or Premium Per User, unless the content is on Premium or Fabric capacity (F64 or larger) [[1]](#sources) | Anyone you share with. No licence per person |
-| **Price** | Pro $14.00, Premium Per User $24.00, per user and month, paid yearly [[2]](#sources) | Free software. You pay for your own server |
-| **Source code** | Closed | Open, AGPL-3.0 or later |
-| **Making reports** | Power BI Desktop, or in the browser | Power BI Desktop only |
-| **Scheduled refresh** | Up to 8 times a day with Pro, up to 48 with Premium or Fabric capacity [[3]](#sources) | Every hour, or every day at a time you choose |
-| **Data in your own network** | Through a data gateway [[3]](#sources) | Directly, if the server can reach it |
-| **Data sources** | Many, with Power Query | PostgreSQL, SQL Server, MySQL, CSV, Excel, Parquet, with SQL queries |
-| **DirectQuery, live connection** | Yes | No, the data is always imported |
-| **Publishing from Git** | Needs Fabric or Premium capacity, or Premium Per User [[4]](#sources) | Included, from GitHub |
-| **Row-level security** | Yes, members by email address or security group [[5]](#sources) | Yes, members by email address |
-| **Largest report** | 1 GB model with Pro [[1]](#sources) | 100 MB file |
-| **Sign-in** | Microsoft Entra ID | Own accounts, email address and password. No single sign-on yet |
-| **Phone** | Apps for iOS and Android | The browser |
-| **Export and email subscriptions** | Yes | No |
-| **Copilot, Q&A, dashboards, paginated reports, apps** | Yes, some need capacity | No |
-| **Who keeps it running** | Microsoft, with support | You: updates, backups and https |
+| | Power BI service | Power BI Report Server | OpenPBI |
+|:--|:--|:--|:--|
+| **Where it runs** | Microsoft's cloud | Your own server, with Windows and a SQL Server database [[6]](#sources) | Your own computer or server |
+| **Who may view** | Needs Pro or Premium Per User, unless the content is on Premium or Fabric capacity (F64 or larger) [[1]](#sources) | Anyone you give access. Viewing needs no Pro licence, publishing does [[7]](#sources) | Anyone you share with. No licence per person |
+| **Price** | Pro $14.00, Premium Per User $24.00, per user and month, paid yearly [[2]](#sources) | Part of SQL Server 2025 core licences, SQL Server Enterprise with Software Assurance, or reserved Fabric capacity (F64 or larger) [[7]](#sources) | Free software. You pay for your own server |
+| **Calculates with** | Microsoft's engine | Microsoft's engine | Another engine. [Check your numbers](#check-your-numbers) |
+| **Source code** | Closed | Closed | Open, AGPL-3.0 or later |
+| **Making reports** | Power BI Desktop, or in the browser | A version of Power BI Desktop made for it [[7]](#sources) | Power BI Desktop only |
+| **Scheduled refresh** | Up to 8 times a day with Pro, up to 48 with Premium or Fabric capacity [[3]](#sources) | Yes, for imported data [[8]](#sources) | Every hour, or every day at a time you choose |
+| **Data in your own network** | Through a data gateway [[3]](#sources) | Directly, it runs there | Directly, if the server can reach it |
+| **Data sources** | Many, with Power Query | Many, with Power Query | PostgreSQL, SQL Server, MySQL, CSV, Excel, Parquet, with SQL queries |
+| **DirectQuery, live connection** | Yes | Yes [[6]](#sources) [[9]](#sources) | No, the data is always imported |
+| **Publishing from Git** | Needs Fabric or Premium capacity, or Premium Per User [[4]](#sources) | Not in Microsoft's list of features [[9]](#sources) | Included, from GitHub |
+| **Row-level security** | Yes, members by email address or security group [[5]](#sources) | Yes, members are set on the server [[10]](#sources) | Yes, members by email address |
+| **Largest report** | 1 GB model with Pro [[1]](#sources) | 2 GB model with scheduled refresh [[8]](#sources) | 100 MB file |
+| **Sign-in** | Microsoft Entra ID | Windows accounts, unless you set up another way [[11]](#sources) | Own accounts, email address and password. No single sign-on yet |
+| **Phone** | Apps for iOS and Android | Apps for iOS and Android [[9]](#sources) | The browser |
+| **Export and email subscriptions** | Yes | Data to CSV and Excel. No email subscriptions for Power BI reports [[9]](#sources) | No |
+| **Copilot, Q&A, dashboards, paginated reports, apps** | Yes, some need capacity | Paginated reports. No dashboards, Q&A or apps [[9]](#sources) | No |
+| **Who keeps it running** | Microsoft, with support | You | You: updates, backups and https |
 
 **OpenPBI fits** when many people only read reports, when data has to stay on your own server, or when your data comes from the sources above.
 
-**Stay with the Power BI service** when you need DirectQuery, Copilot, paginated reports, large models, sign-in with Microsoft, or support with a contract.
+**Power BI Report Server fits** when you already have a licence that includes it, or need Microsoft's own calculations, DirectQuery, Power Query or large models on your own server.
+
+**Stay with the Power BI service** when you need Copilot, dashboards, email subscriptions, sign-in with Microsoft, or no server of your own.
 
 <a name="sources"></a>
-<sub>Facts about the Power BI service are from Microsoft's pages on 29 December 2026: [1] <a href="https://learn.microsoft.com/en-us/power-bi/fundamentals/service-features-license-type">features by licence</a>, [2] <a href="https://www.microsoft.com/en-us/power-platform/products/power-bi/pricing">prices</a>, [3] <a href="https://learn.microsoft.com/en-us/power-bi/connect-data/refresh-data">data refresh</a>, [4] <a href="https://learn.microsoft.com/en-us/fabric/cicd/git-integration/git-get-started">Git integration</a>, [5] <a href="https://learn.microsoft.com/en-us/fabric/security/service-admin-row-level-security">row-level security</a>. Microsoft can change them.</sub>
+<sub>Facts about the Power BI service are from Microsoft's pages on 29 December 2026: [1] <a href="https://learn.microsoft.com/en-us/power-bi/fundamentals/service-features-license-type">features by licence</a>, [2] <a href="https://www.microsoft.com/en-us/power-platform/products/power-bi/pricing">prices</a>, [3] <a href="https://learn.microsoft.com/en-us/power-bi/connect-data/refresh-data">data refresh</a>, [4] <a href="https://learn.microsoft.com/en-us/fabric/cicd/git-integration/git-get-started">Git integration</a>, [5] <a href="https://learn.microsoft.com/en-us/fabric/security/service-admin-row-level-security">row-level security</a>. Those about Power BI Report Server are from 31 December 2026: [6] <a href="https://learn.microsoft.com/en-us/power-bi/report-server/system-requirements">requirements</a>, [7] <a href="https://learn.microsoft.com/en-us/power-bi/report-server/get-started">licences and Desktop version</a>, [8] <a href="https://learn.microsoft.com/en-us/power-bi/report-server/scheduled-refresh">scheduled refresh</a>, [9] <a href="https://learn.microsoft.com/en-us/power-bi/report-server/compare-report-server-service">comparison with the service</a>, [10] <a href="https://learn.microsoft.com/en-us/power-bi/report-server/row-level-security-report-server">row-level security</a>, [11] <a href="https://learn.microsoft.com/en-us/sql/reporting-services/security/authentication-with-the-report-server">sign-in</a>. Microsoft can change them.</sub>
 
 ## Install with Docker Compose
 
@@ -146,7 +150,7 @@ Sign-in now works at the `PUBLIC_URL` address only.
 
 | Step | Where | What to do |
 |:-:|:--|:--|
-| 1 | **Settings, Sign-up and email** | Accept only invited people. Connect an [email service](#sign-up-and-email) if you want one |
+| 1 | **Settings, Sign-up and email** | Connect an [email service](#sign-up-and-email) if you want one. Only people you invite can make an account, unless you change that here |
 | 2 | **Workspaces** | Make one and import your reports |
 | 3 | **Settings, Data refresh** | [Connect your database or files](#refresh-data-on-a-schedule) and choose a schedule |
 | 4 | **Settings, GitHub** | [Connect a repository](#publish-from-github-cicd-for-pbip) if your reports are PBIP projects |
@@ -188,6 +192,37 @@ After a change, run `docker compose up -d` again, with `--profile nginx` if you 
 > [!WARNING]
 > `docker compose down -v` deletes the volume with all accounts and reports.
 
+## Check your numbers
+
+OpenPBI does not have Microsoft's engine. [dax-sql](https://github.com/djouallah/dax-sql) turns the formulas of your report into SQL, and [DuckDB](https://duckdb.org) calculates them. The author of dax-sql [compares it with Power BI](https://djouallah.github.io/dax-sql/#conformance), but your measures are not in that comparison. So check those that people rely on:
+
+1. Open your report in Power BI Desktop and select **Modeling, New table**. Name your measures, and columns that your visuals use:
+
+   ```dax
+   Check = SUMMARIZECOLUMNS('Date'[Year], Product[Category], "Revenue", [Revenue], "Margin %", [Margin %])
+   ```
+
+   Make another table for each other set of columns. Desktop calculates them.
+
+2. Save the file under a new name, such as `Sales check.pbix`. The values are in it now. Import it.
+3. Compare. The last part of its address in the browser is `sales-check`:
+
+   ```bash
+   docker compose run --rm app npm run check:measures -- sales-check
+   ```
+
+You see how many measures have the same value everywhere, and every measure that differs, with an example. The command also runs each measure of the report once and shows those that OpenPBI cannot calculate. Remove the report afterwards.
+
+These are the differences you are most likely to meet:
+
+- `CONCATENATEX` without an order gives the parts in alphabetical order. Give it an order, and both are the same.
+- A date that becomes a text without a format, as in `"Since " & [Start]`, always looks American, such as `1/31/2026`. Desktop uses the format of the computer. Use `FORMAT`.
+- A number divided by zero inside a text, as in `FORMAT([a] / [b], "0%")`, stops the visual. Use `DIVIDE`.
+- `SUMX(TOPN(3, …), [Revenue])` in a visual with a slicer can be smaller than in Desktop. OpenPBI adds the best three of each row.
+- `XIRR`, `PV`, `FV` and `RATE` can differ from the eighth digit on.
+
+Found another one? Open an issue with the formula, please.
+
 ## Refresh data on a schedule
 
 OpenPBI loads new rows itself, straight from your database or files. No data gateway and no Power BI Desktop are needed.
@@ -217,11 +252,12 @@ OpenPBI loads new rows itself, straight from your database or files. No data gat
 - Files go into the folder `files/`, or the one you set as `FILES_DIR`. A folder on the web works too, as an address that starts with `https://`.
 - Use a database account that can only read. OpenPBI keeps its password encrypted.
 - The SQL Server connection is encrypted, but OpenPBI cannot check yet that it talks to the right server. Over the internet, use a VPN.
+- The connector for SQL Server is [open-source code of other people](https://github.com/hugr-lab/mssql-extension), which the makers of DuckDB [do not check](https://duckdb.org/community_extensions/faq). Your server downloads it the first time you use it. The other connectors come from the makers of DuckDB.
 
 ### Good to know
 
 - People see new rows only when every table is loaded and all calculated columns are done. If something fails, they keep the old rows.
-- Before the first refresh, OpenPBI checks that it calculates the same values as Power BI Desktop.
+- For a report that you imported as a file, OpenPBI first calculates the calculated columns and tables itself and compares them with the values that Power BI Desktop saved. If one differs, it does not refresh. Measures are not part of this, and a report that only came from GitHub has no saved values to compare with. So [check your numbers](#check-your-numbers).
 - The website has to be running. It makes up for a missed time when it starts again.
 - Refreshes run one after another, each for at most 30 minutes. Every refresh loads all rows. Incremental refresh is not used.
 - With an email service, you get an email when a scheduled refresh starts to fail.
@@ -276,8 +312,11 @@ flowchart LR
 | New CSV, Excel or Parquet files | Refreshes every report that reads them |
 | Something that cannot be read | Keeps the old version and shows why |
 | A change to roles, or to formulas they could depend on | Waits until an administrator selects **Approve and publish** |
+| Changed rows in a table that decides who sees what, such as a list of email addresses | Keeps the old rows of this table until an administrator approves the new ones. The other tables go on |
 | A new query for a saved connection | Waits for an administrator too |
 | A revert of the last commit | Goes back to the design before |
+
+A role often reaches your data through other tables, such as `Access`, `Region` and `Customer`. Changed rows in all of them wait. If one of them gets new rows often, load it from a database or your own folder: only rows from GitHub wait.
 
 ### Where the rows come from
 
@@ -365,15 +404,18 @@ Roles decide which rows a person sees. You make them in Power BI Desktop, and Op
 | Viewer in no role | Nothing, until you choose a role |
 | Editor or administrator | All rows |
 
+**Settings, Log** shows who shared what with whom, who got which role, and who approved a change from GitHub. Entries are kept for a year.
+
 `USERPRINCIPALNAME()` and `USERNAME()` give the email address the person signed in with. A new version is refused when a role that people are in is missing from it. Object-level security, which hides whole tables or columns, is not supported.
 
 ## Sign-up and email
 
-1. A person opens your address, chooses Create an account, and enters a name, email address and password.
-2. OpenPBI makes an 8-digit code, which works for 10 minutes. It proves that the address is theirs.
-3. The person enters the code and is signed in. They see nothing until you share a workspace or report with their address. You can share before they have an account.
+1. You share a workspace or report with the email address of a person. Only such addresses can make an account.
+2. The person opens your address, chooses Create an account, and enters a name, email address and password.
+3. OpenPBI makes an 8-digit code, which works for 10 minutes. It proves that the address is theirs.
+4. The person enters the code and is signed in. They see only what is shared with them.
 
-A forgotten password works the same way, with a new code.
+A forgotten password works the same way, with a new code. Under Settings, Sign-up and email, you can also let anyone make an account. They see nothing until you share something with them. In version 0.1.0 that was the default. After an update, an installation that never chose takes only invited people.
 
 **How the code reaches the person is your choice.**
 
@@ -393,7 +435,7 @@ The page shows the steps for each service. The limits were checked in December 2
 
 **Supabase is not needed.** Accounts are stored on your server. Supabase's built-in email sends only to members of your own Supabase project, so it would need one of the services above as well.
 
-If no code arrives, look in the spam folder, then select Test and save again: the page shows what the email server answered. If you are the only administrator, email does not work and you forgot your password, set a new password with the command under [Commands you will need](#commands-you-will-need).
+If no code arrives, look in the spam folder, and check that something is shared with exactly this address. Then select Test and save again: the page shows what the email server answered. If you are the only administrator, email does not work and you forgot your password, set a new password with the command under [Commands you will need](#commands-you-will-need).
 
 ## Update
 
@@ -442,6 +484,7 @@ npm start
 |:--|:--|
 | `npm run demo` | Adds a report with invented data |
 | `npm run import -- "path/to/report.pbix"` | Publishes a file without the browser |
+| `npm run check:measures -- sales-check` | [Compares the measures](#check-your-numbers) of a report with the values that Desktop saved |
 | `npm test` | Runs the tests |
 | `npm run backup` | Copies accounts, reports and settings to a new folder in `OpenPBI-backups` in your home folder, also while the website runs. For another place: `npm run backup -- /path/to/folder` |
 
@@ -469,7 +512,7 @@ Compare a report that uses row-level security with "View as" in Power BI Desktop
 
 ## How it works
 
-The website is made with Next.js. A small Python program reads the PBIX file. The rows go into a [DuckDB](https://duckdb.org) file, and [dax-sql](https://www.npmjs.com/package/dax-sql) turns the DAX of the report into SQL. All of that runs on the server, and the browser gets only the answers for the visuals on the page. Accounts and settings are in SQLite. [THREAT-MODEL.md](THREAT-MODEL.md) describes what is protected from whom.
+The website is made with Next.js. A small Python program reads the PBIX file. The rows go into a [DuckDB](https://duckdb.org) file, and [dax-sql](https://www.npmjs.com/package/dax-sql), with a few corrections of ours, turns the DAX of the report into SQL. All of that runs on the server, and the browser gets only the answers for the visuals on the page. Accounts and settings are in SQLite. [THREAT-MODEL.md](THREAT-MODEL.md) describes what is protected from whom.
 
 ## Help and contributing
 
