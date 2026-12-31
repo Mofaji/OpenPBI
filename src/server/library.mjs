@@ -129,7 +129,7 @@ const isAdmin = user => user.admin, inWorkspace = (user, { id }) => workspaceRol
 const inItsWorkspace = (user, { id }) => { const r = one('SELECT workspace FROM report WHERE id = ?', id); return !!r && workspaceRole(user, r.workspace) === 'editor'; };
 const onFolder = (user, { id }) => { const f = one('SELECT workspace FROM folder WHERE id = ?', id); return !!f && workspaceRole(user, f.workspace) === 'editor'; };
 const onTarget = (user, { kind, id }) => kind === 'workspace' ? inWorkspace(user, { id }) : onReport(user, { id });
-// An upload goes to the report with its name, so a workspace has every name once.
+// An upload goes to the report with its name, so a workspace has every name once, and only its editors give names.
 const alone = (workspace, name, id) => { if (one('SELECT 1 AS yes FROM report WHERE workspace = ? AND deleted IS NULL AND name = ? COLLATE NOCASE AND id != ?', workspace, name, id)) throw new UserError('There is already a report with this name in this workspace.'); };
 // Whoever lost a report because it moved, and gets it again later, starts without a role.
 const forget = id => run("DELETE FROM member WHERE report = ? AND email NOT IN (SELECT a.email FROM access a JOIN report r ON r.id = ? WHERE a.target = CASE a.kind WHEN 'report' THEN r.id ELSE r.workspace END)", id, id);
@@ -152,7 +152,7 @@ const ACTIONS = {
   addFolder: [{ id: Id, name: Name }, inWorkspace, (_, { id, name }) => { const folder = crypto.randomUUID(); run('INSERT INTO folder VALUES (?, ?, ?)', folder, id, name); return { id: folder }; }],
   renameFolder: [{ id: Id, name: Name }, onFolder, (_, { id, name }) => { run('UPDATE folder SET name = ? WHERE id = ?', name, id); }],
   removeFolder: [{ id: Id }, onFolder, (_, { id }) => { run('DELETE FROM folder WHERE id = ?', id); }], // its reports move up to the workspace
-  renameReport: [{ id: Id, name: Name }, onReport, (_, { id, name }) => { alone(one('SELECT workspace FROM report WHERE id = ?', id).workspace, name, id); run('UPDATE report SET name = ? WHERE id = ?', name, id); }],
+  renameReport: [{ id: Id, name: Name }, inItsWorkspace, (_, { id, name }) => { alone(one('SELECT workspace FROM report WHERE id = ?', id).workspace, name, id); run('UPDATE report SET name = ? WHERE id = ?', name, id); }],
   moveReport: [{ id: Id, workspace: Id, folder: Id.nullable() }, (user, { id, workspace }) => { const from = one('SELECT workspace FROM report WHERE id = ?', id)?.workspace; return !!from && workspaceRole(user, from) === 'editor' && workspaceRole(user, workspace) === 'editor'; }, (user, { id, workspace, folder }) => {
     if (!one('SELECT 1 AS yes FROM workspace WHERE id = ?', workspace) || (folder && !one('SELECT 1 AS yes FROM folder WHERE id = ? AND workspace = ?', folder, workspace))) throw new UserError('This place no longer exists.');
     const { workspace: from, name } = one('SELECT workspace, name FROM report WHERE id = ?', id);

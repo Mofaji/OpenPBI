@@ -174,7 +174,9 @@ test('who may do what', async () => {
   for (const input of [{ action: 'renameReport', id: 'r1', name: 'X' }, { action: 'removeReport', id: 'r1' }, { action: 'people', kind: 'report', id: 'r1' }, { action: 'addFolder', id: 'general', name: 'X' }, { action: 'addWorkspace', name: 'X' }]) await assert.rejects(act(ana, input), refused, input.action);
 
   await share(boss, { email: ana.email, role: 'editor' }); // may change this report, but not take it away from the workspace
-  await act(ana, { action: 'renameReport', id: 'r1', name: 'Sales 2' });
+  // The next upload with that name would become a version of this report.
+  await assert.rejects(act(ana, { action: 'renameReport', id: 'r1', name: 'Budget' }), refused);
+  await act(boss, { action: 'renameReport', id: 'r1', name: 'Sales 2' });
   await assert.rejects(act(ana, { action: 'removeReport', id: 'r1' }), refused);
   await assert.rejects(publish(ana, 'x.pbix', 'x', { workspace: 'general' }), refused);
 

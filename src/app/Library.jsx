@@ -132,7 +132,7 @@ export function Reports({ reports, places = [], from, children }) {
       {r.roles.length > 0 && <button type="button" onClick={() => setAsk({ security: r })}>Row-level security</button>}
       {r.refreshable && <button type="button" onClick={() => refresh(r)}>Refresh now</button>}
       {r.admin && <a href={`/settings/refresh/${r.id}`}>Data refresh</a>}
-      <button type="button" onClick={() => setAsk({ title: 'Rename report', label: 'Name', value: r.name, button: 'Rename', run: name => act('renameReport', { id: r.id, name }) })}>Rename</button>
+      {r.removable && <button type="button" onClick={() => setAsk({ title: 'Rename report', label: 'Name', value: r.name, button: 'Rename', run: name => act('renameReport', { id: r.id, name }) })}>Rename</button>}
       {move && <button type="button" onClick={() => setAsk({ title: `Move ${r.name}`, label: 'To', value: `${r.workspace}/${r.folder ?? ''}`, choices: places, button: 'Move', run: place => act('moveReport', { id: r.id, workspace: place.split('/')[0], folder: place.split('/')[1] || null }) })}>Move</button>}
       {r.removable && <button type="button" className="red" onClick={() => setAsk(removal(r, () => setUndo(r)))}>Delete</button>}
     </Menu>;
