@@ -56,7 +56,7 @@ function args(m, name) {
 
 // Rows that were typed into the file (Enter data, or #table with plain values) -> { sql } that gives them, or null when it is anything else.
 export function typed(m) {
-  const type = m.indexOf('type table ['), names = type < 0 ? [] : [...(/^type table \[([\s\S]*?)\]\s*[,)]/.exec(m.slice(type, type + LONG))?.[1] ?? '').matchAll(/(?:#"((?:[^"]|"")*)"|([\p{L}_][\p{L}\p{N}_. ]{0,300}?))\s*=/gu)].map(([, a, b]) => a?.replaceAll('""', '"') ?? b);
+  const type = m.indexOf('type table ['), names = type < 0 ? [] : [...(/^type table \[([\s\S]*?)\]\s*[,)]/.exec(m.slice(type, type + LONG))?.[1] ?? '').matchAll(/(?:#"((?:[^"]|"")*)"|([\p{L}_][\p{L}\p{N}_. ]*))\s*(=?)/gu)].flatMap(([, a, b, is]) => is ? [a?.replaceAll('""', '"') ?? b.trim()] : []);
   let rows;
   const packs = [...m.matchAll(/Binary\.FromText\(\s*"([\w+/=]*)"\s*,\s*BinaryEncoding\.Base64/g)], packed = packs.length === 1 && ['Table.FromRows(', 'Json.Document(', 'Binary.Decompress(', 'Compression.Deflate'].every(f => m.includes(f)) && packs[0][1];
   if (packed) try { rows = JSON.parse(inflateRawSync(Buffer.from(packed, 'base64'), { maxOutputLength: 5e7 })); } catch { return null; }

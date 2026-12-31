@@ -301,6 +301,9 @@ test('a Power Query text made to take for ever is read or refused at once', asyn
   assert.deepEqual([renames(3).more, renames(100).more], [[], ['more than 20 times Table.RenameColumns']], 'a query with names left out is not used by itself');
   for (const n of [1e5, 1e6]) quick('a name without an end', () => typed(`#table(type table [${'a'.repeat(n)}], {{1}})`));
   quick('tables without an end', () => typed('#table(' + 'type table ['.repeat(2e5)));
+  quick('a name in front of many spaces', () => typed(`#table(type table [${'a'.repeat(300)}${' '.repeat(49_000)}], {{1}})`));
+  quick('many short words', () => { for (let i = 0; i < 40; i++) typed(`#table(type table [${'ab c '.repeat(9_900)}], {{1}})`); });
+  assert.match(typed('#table(type table [\n  Net price  = number,\n  #"A  B" = text\n], {{1, "a"}})').sql, /AS typed\("Net price", "A  B"\)/);
   assert.match(typed('#table(type table [Size = Int64.Type, #"My name" = text], {{1, "a"}, {2, null}})').sql, /VALUES \('1', 'a'\), \('2', NULL::VARCHAR\)\) AS typed\("Size", "My name"\)/);
 });
 

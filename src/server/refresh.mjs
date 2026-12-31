@@ -194,10 +194,16 @@ const sourcesOf = tables => { const used = new Set(Object.values(tables).map(t =
 
 // The measures that these formulas use, also through other measures: [[name in small letters, formula]].
 // Every [ is tried, because one can also stand in a text or a comment in front of a name. No name in a model is longer than 512 letters.
-const squeeze = s => (s ?? '').replace(/[ \t]*\r?\n/g, '\n').trim();
+// The formulas come from a commit, and the website reads them itself. When that is more work than any real model asks for, the answer is never the same as another one, so the commit waits for an administrator.
+const squeeze = s => (s ?? '').replace(/(?<![ \t])[ \t]+(?=\r?\n)|\r(?=\n)/g, '').trim(), WORK = 5e7; // letters
 export function measuresBehind(model, texts) {
-  const all = new Map(model.tables.flatMap(t => t.measures ?? []).map(m => [m.name.toLowerCase(), squeeze([m.expression].flat().join('\n'))])), used = new Map(), todo = texts.filter(Boolean);
-  while (todo.length) for (const [, name] of todo.pop().matchAll(/\[(?=((?:[^\]]|\]\]){1,512})\])/g)) {
+  const all = new Map(model.tables.flatMap(t => t.measures ?? []).map(m => [m.name.toLowerCase(), squeeze([m.expression].flat().join('\n'))])), used = new Map(), todo = texts.filter(Boolean), named = /((?:[^\]]|\]\]){1,512})\]/y;
+  let left = WORK;
+  while (todo.length) for (let text = todo.pop(), at = text.indexOf('['); at >= 0; at = text.indexOf('[', at + 1)) {
+    named.lastIndex = at + 1;
+    const name = named.exec(text)?.[1];
+    if ((left -= 32 + (name?.length ?? Math.min(1024, text.length - at))) < 0) return [crypto.randomUUID()];
+    if (!name) continue;
     const key = name.replaceAll(']]', ']').toLowerCase();
     if (all.has(key) && !used.has(key)) { used.set(key, all.get(key)); todo.push(all.get(key)); }
   }

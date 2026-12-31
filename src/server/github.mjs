@@ -34,8 +34,8 @@ async function ask(repo, address, { headers, timeout = 30e3 } = {}) {
 }
 
 // What we keep of a repository: the projects, and files that can hold rows.
-const REPORT = /^(.*?([^/]+)\.Report)\/(definition\.pbir|definition\/.+|(?:StaticResources|CustomVisuals)\/.+)$/, MODEL = /^(.*?[^/]+\.(?:SemanticModel|Dataset))\/(definition\/.+\.tmdl|model\.bim|\.pbi\/cache\.abf)$/, ROWS = /\.(csv|tsv|txt|xlsx|parquet)(\.gz)?$/i;
-const safe = name => !/[\\:\0]/.test(name) && name.split('/').every(p => p && p !== '.' && p !== '..');
+const REPORT = /^((?:[^/]+\/)*?([^/]+)\.Report)\/(definition\.pbir|definition\/.+|(?:StaticResources|CustomVisuals)\/.+)$/, MODEL = /^((?:[^/]+\/)*?[^/]+\.(?:SemanticModel|Dataset))\/(definition\/.+\.tmdl|model\.bim|\.pbi\/cache\.abf)$/, ROWS = /\.(csv|tsv|txt|xlsx|parquet)(\.gz)?$/i;
+const safe = name => name.length <= 1000 && !/[\\:\0]/.test(name) && name.split('/').every(p => p && p !== '.' && p !== '..');
 
 // Reads a .tar.gz as it comes in. Links and other special entries are left out. -> Map of path -> hash of the content
 export async function unpack(stream, folder) {
@@ -75,20 +75,25 @@ export async function unpack(stream, folder) {
 }
 
 // The projects in an unpacked commit. design: changes with every change of the report, its model or its saved rows.
-function projects(folder, found) {
-  const digest = test => crypto.createHash('sha1').update(JSON.stringify([...found].filter(([name]) => test(name)).sort())).digest('hex'), list = [], models = new Map([...found.keys()].map(n => MODEL.exec(n)?.[1]).filter(Boolean).map(m => [m.toLowerCase(), m])); // Windows does not mind capitals in a path
+const MOST = 5e5; // files that are looked at for all projects together. A model counts once for each of its reports.
+export function projects(folder, found) {
+  const digest = files => crypto.createHash('sha1').update(JSON.stringify(files.sort())).digest('hex'), list = [], inside = new Map(); // the folder of a report or a model -> its files
+  for (const file of found) for (let at = file[0].indexOf('/'); at > 0; at = file[0].indexOf('/', at + 1)) { const place = file[0].slice(0, at); if (['.Report', '.SemanticModel', '.Dataset'].some(end => place.endsWith(end))) inside.has(place) ? inside.get(place).push(file) : inside.set(place, [file]); }
+  let left = MOST;
+  const models = new Map([...found.keys()].map(n => MODEL.exec(n)?.[1]).filter(Boolean).map(m => [m.toLowerCase(), m])); // Windows does not mind capitals in a path
   for (const name of found.keys()) {
-    const [, report, title] = /^(.*?([^/]+)\.Report)\/definition\.pbir$/.exec(name) ?? [];
-    if (!report) continue;
+    const [, report, title, file] = REPORT.exec(name) ?? [];
+    if (file !== 'definition.pbir') continue;
     let model = null, problem;
     try { const by = JSON.parse(fs.readFileSync(path.join(folder, name), 'utf8').replace(/^\uFEFF/, '')).datasetReference?.byPath?.path; model = by ? path.posix.join(report, by) : null; model = models.get(model?.toLowerCase()) ?? model; } catch { problem = 'Its definition.pbir file cannot be read.'; }
-    const has = test => [...found.keys()].some(test);
+    const own = inside.get(report), behind = inside.get(model);
     if (!problem && !model) problem = 'Its model is in the Power BI service, not in the repository.';
-    else if (!problem && !has(n => n.startsWith(model + '/'))) problem = 'Its model is not in the repository.';
-    else if (!problem && !has(n => n.startsWith(`${report}/definition/pages/`))) problem = 'It uses the old report layout. Save it in Desktop in the new PBIR format.';
-    list.push({ path: report, name: title, ...(problem ? { problem } : { model, saved: found.has(`${model}/.pbi/cache.abf`), design: digest(n => n.startsWith(report + '/') || n.startsWith(model + '/')) }) });
+    else if (!problem && !behind) problem = 'Its model is not in the repository.';
+    else if (!problem && !own.some(([n]) => n.startsWith(`${report}/definition/pages/`))) problem = 'It uses the old report layout. Save it in Desktop in the new PBIR format.';
+    if (!problem && (left -= own.length + behind.length) < 0) throw new UserError('This repository has too many projects.');
+    list.push({ path: report, name: title, ...(problem ? { problem } : { model, saved: found.has(`${model}/.pbi/cache.abf`), design: digest([...new Set([...own, ...behind])]) }) });
   }
-  return { list: list.sort((a, b) => a.path.localeCompare(b.path)), rows: digest(n => ROWS.test(n)), files: [...found.keys()].filter(n => ROWS.test(n)) };
+  return { list: list.sort((a, b) => a.path.localeCompare(b.path)), rows: digest([...found].filter(([n]) => ROWS.test(n))), files: [...found.keys()].filter(n => ROWS.test(n)) };
 }
 
 // ---- looking for commits ----

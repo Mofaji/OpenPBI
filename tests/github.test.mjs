@@ -7,6 +7,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import test, { after } from 'node:test';
 import { gzipSync } from 'node:zlib';
 
@@ -36,7 +37,7 @@ Object.assign(process.env, { OPENPBI_DATA: path.join(home, 'data'), SESSION_SECR
 const started = [], { spawn } = ChildProcess.prototype;
 ChildProcess.prototype.spawn = function (options) { started.push([path.basename(options.args.find(a => /\.(mjs|py)$/.test(a))), options.envPairs.some(p => p.includes(process.env.SESSION_SECRET))]); return spawn.call(this, options); };
 
-const { deciding } = await import('../src/engine/recalc.mjs'), { act, inRepo, listRepos, sync } = await import('../src/server/github.mjs'), { act: actRefresh, describe, idle, measuresBehind } = await import('../src/server/refresh.mjs'), { getReport, importReport, readInfo } = await import('../src/server/reports.mjs'), { all, one, run, saveSetting } = await import('../src/server/store.mjs');
+const { deciding } = await import('../src/engine/recalc.mjs'), { act, inRepo, listRepos, projects, sync, unpack } = await import('../src/server/github.mjs'), { act: actRefresh, describe, idle, measuresBehind } = await import('../src/server/refresh.mjs'), { getReport, importReport, readInfo } = await import('../src/server/reports.mjs'), { all, one, run, saveSetting } = await import('../src/server/store.mjs');
 after(async () => { server.close(); server.closeAllConnections(); try { (await getReport('shop')).engine.close(); fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }); } catch { /* Windows may still hold a file */ } });
 
 const admin = { admin: true, email: 'admin@example.com' };
@@ -74,6 +75,7 @@ test('a wrong token is explained, and a project is found', async () => {
 });
 
 test('the first version takes its rows from the files in the repository', async () => {
+  assert.equal(JSON.parse(one('SELECT found FROM repo').found).list[0].design, 'f8d8b69247ae49963ba9cc841011d4405a171f82', 'the same as in 0.2.0, or every report is built again after an update');
   await act(admin, { action: 'publish', id, path: 'shop/Shop.Report' });
   await idle();
   const [p] = listRepos()[0].projects;
@@ -258,6 +260,34 @@ test('the measures behind the roles are found whatever their name is', () => {
   const start = Date.now(), chain = Array.from({ length: 5000 }, (_, i) => ({ name: 'm' + i, expression: `[m${i + 1}] ${'['.repeat(50)}` }));
   assert.equal(measuresBehind({ tables: [{ measures: chain }] }, ['[m0]']).length, 5000);
   assert.ok(Date.now() - start < 2000);
+});
+
+test('formulas made to take for ever are read at once, or wait for an administrator', () => {
+  const quick = work => { const start = Date.now(), result = work(); assert.ok(Date.now() - start < 2000, `${work} took ${Date.now() - start} ms`); return result; };
+  const behind = (expression, text = '[a]') => measuresBehind({ tables: [{ measures: [{ name: 'a', expression }] }] }, [text]), spaces = ' '.repeat(2e5);
+  assert.deepEqual(quick(() => behind(`1${spaces}+ 2  \r\n + 3 \t\n`)), [['a', `1${spaces}+ 2\n + 3`]]);
+  assert.notDeepEqual(quick(() => behind('1', '['.repeat(5e6))), quick(() => behind('1', '['.repeat(5e6))), 'a formula that is too long to compare is never the same as before');
+});
+
+test('a repository with very many projects is read at once', () => {
+  const folder = path.join(home, 'many'), found = new Map(), put = (name, body = '') => { fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true }); fs.writeFileSync(path.join(folder, name), body); };
+  for (let i = 0; i < 1500; i++) {
+    put(`p${i}/A.Report/definition.pbir`, JSON.stringify({ datasetReference: { byPath: { path: '../a.SemanticModel' } } }));
+    for (const f of ['A.Report/definition.pbir', 'A.SemanticModel/definition/model.tmdl', 'data/rows.csv', ...Array.from({ length: 17 }, (_, n) => `A.Report/definition/pages/${n}.json`)]) found.set(`p${i}/${f}`, 'x');
+  }
+  const start = Date.now(), { list, files: data } = projects(folder, found);
+  assert.ok(Date.now() - start < 2000, `it took ${Date.now() - start} ms`);
+  assert.deepEqual([list.length, list.filter(p => p.problem).length, new Set(list.map(p => p.design)).size, list[0].model, data.length], [1500, 0, 1500, 'p0/A.SemanticModel', 1500]);
+  // One large model behind very many reports is as much work as many models.
+  for (let i = 0; i < 1500; i++) { put(`q${i}.Report/definition.pbir`, JSON.stringify({ datasetReference: { byPath: { path: '../M.SemanticModel' } } })); found.set(`q${i}.Report/definition.pbir`, 'x'); found.set(`q${i}.Report/definition/pages/1.json`, 'x'); found.set(`M.SemanticModel/definition/tables/${i}.tmdl`, 'x'); }
+  assert.throws(() => projects(folder, found), /too many projects/);
+});
+
+test('files with very long names are passed over at once', async () => {
+  const long = Array.from({ length: 200 }, (_, i) => `x/${'a'.repeat(4000)}${i}`), start = Date.now();
+  const { found } = await unpack(Readable.from([gzipSync(Buffer.concat([...long.flatMap(name => [pax(name), entry('cut', '1')]), pax('x/a/b.Report/definition.pbir'), entry('cut', '{}'), Buffer.alloc(1024)]))]), path.join(home, 'long'));
+  assert.ok(Date.now() - start < 2000, `it took ${Date.now() - start} ms`);
+  assert.deepEqual([...found.keys()], ['a/b.Report/definition.pbir']);
 });
 
 test('a new query for a saved connection waits for an administrator, also in the first version', async () => {
