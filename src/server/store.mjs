@@ -7,6 +7,8 @@ import { DatabaseSync, StatementSync } from 'node:sqlite';
 
 export const DATA = process.env.OPENPBI_DATA ?? path.join(/* turbopackIgnore: true */ process.cwd(), 'data');
 export const HOME = 'general'; // the workspace that is always there
+// Every table with rows about one report, and how they name it.
+const ABOUT = [['access', "kind = 'report' AND target"], ...['member', 'opened', 'refresh', 'refreshed', 'project', 'held'].map(table => [table, 'report'])];
 
 // ponytail: Node 22.14 has no columns(), which Better Auth asks for. Remove once "engines" is at least 22.16.
 StatementSync.prototype.columns ??= function () { return /^\s*(select|with|pragma|values)\b|\breturning\b/i.test(this.sourceSQL) ? [{}] : []; };
@@ -32,7 +34,10 @@ export function db() {
       -- What came from GitHub and waits for an administrator. name: a table whose rows decide who sees what, or '' for the design. what: the change, or the reason for the design.
       CREATE TABLE IF NOT EXISTS held (report TEXT NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL, what TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (report, name));
       CREATE TABLE IF NOT EXISTS log (at INTEGER NOT NULL, by TEXT NOT NULL, what TEXT NOT NULL);
-      INSERT OR IGNORE INTO workspace VALUES ('${HOME}', 'General');`);
+      INSERT OR IGNORE INTO workspace VALUES ('${HOME}', 'General');
+      -- Nothing stays behind when a report goes: a later one can get the same id, and nobody may open it because of an old share.
+      CREATE TRIGGER IF NOT EXISTS report_gone AFTER DELETE ON report BEGIN ${ABOUT.map(([table, id]) => `DELETE FROM ${table} WHERE ${id} = old.id;`).join(' ')} END;
+      ${ABOUT.map(([table, id]) => `DELETE FROM ${table} WHERE ${id} NOT IN (SELECT id FROM report);`).join(' ')} -- left by version 0.2.0 and before`);
     return file;
   })();
 }

@@ -252,6 +252,20 @@ test('a first upload that fails gives its place back, unless a project from GitH
   assert.throws(() => rolesInUse('shared'), /was removed/);
 });
 
+test('a report that never went live leaves nothing behind for a later one with the same id', async () => {
+  const boss = person('boss@example.com'), ana = person('ana@example.com'), home = { workspace: 'general' }, tables = ['member', 'opened', 'refresh', 'refreshed', 'project', 'held'];
+  const failed = assert.rejects(publish(boss, path.join(DATA, 'none.pbix'), 'Wages', home));
+  await new Promise(r => setImmediate(r));
+  await act(boss, { action: 'share', kind: 'report', id: 'wages', email: ana.email, role: 'editor' });
+  run("INSERT INTO member VALUES ('wages', 'North', ?)", ana.email);
+  await failed;
+  const { id } = place(boss, 'Wages', home);
+  assert.deepEqual([id, reportRole(ana, id), one("SELECT 1 AS yes FROM member WHERE report = 'wages'")], ['wages', null, undefined]);
+  run("INSERT INTO opened VALUES ('x', 'wages', 1)"); run("INSERT INTO refresh VALUES ('wages', '{}', 'day', '06:00', 'x', 1)"); run("INSERT INTO refreshed VALUES ('wages', 1, 1, 'x', NULL, NULL)"); run("INSERT INTO project (report, repo, path) VALUES ('wages', 'x', 'x')"); run("INSERT INTO held VALUES ('wages', '', 'x', 'x', 0)");
+  run("DELETE FROM report WHERE id = 'wages'");
+  assert.deepEqual(tables.filter(t => one(`SELECT 1 AS yes FROM ${t} WHERE report = 'wages'`)), []);
+});
+
 test('what a stopped import left behind goes away', async () => {
   const { importReport, ROOT } = await import('../src/server/reports.mjs'), home = path.join(ROOT, 'halfway'), left = name => { fs.mkdirSync(path.join(home, name), { recursive: true }); fs.writeFileSync(path.join(home, name, 'data.duckdb'), 'x'); };
   left('v1'); left('.import-before');

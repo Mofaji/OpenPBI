@@ -28,8 +28,7 @@ function tidy() {
   globalThis.__openpbiPurged = true; // once per start, when no report is open yet
   for (const { id } of all('SELECT id FROM report WHERE deleted < ?', Date.now() - MONTH)) {
     fs.rmSync(path.join(ROOT, id), { recursive: true, force: true });
-    // Nothing may stay behind: a later report can get the same id.
-    run('DELETE FROM report WHERE id = ?', id); run("DELETE FROM access WHERE kind = 'report' AND target = ?", id); run('DELETE FROM member WHERE report = ?', id); run('DELETE FROM opened WHERE report = ?', id); run('DELETE FROM refresh WHERE report = ?', id); run('DELETE FROM refreshed WHERE report = ?', id); run('DELETE FROM project WHERE report = ?', id); run('DELETE FROM held WHERE report = ?', id);
+    run('DELETE FROM report WHERE id = ?', id);
   }
 }
 
