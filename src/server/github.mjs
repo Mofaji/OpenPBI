@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { pipeline, Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import { createGunzip } from 'node:zlib';
 import { z } from 'zod';
@@ -35,17 +35,18 @@ async function ask(repo, address, { headers, timeout = 30e3 } = {}) {
 
 // What we keep of a repository: the projects, and files that can hold rows.
 const REPORT = /^((?:[^/]+\/)*?([^/]+)\.Report)\/(definition\.pbir|definition\/.+|(?:StaticResources|CustomVisuals)\/.+)$/, MODEL = /^((?:[^/]+\/)*?[^/]+\.(?:SemanticModel|Dataset))\/(definition\/.+\.tmdl|model\.bim|\.pbi\/cache\.abf)$/, ROWS = /\.(csv|tsv|txt|xlsx|parquet)(\.gz)?$/i;
-const safe = name => name.length <= 1000 && !/[\\:\0]/.test(name) && name.split('/').every(p => p && p !== '.' && p !== '..');
+const safe = name => name.length <= 1000 && name.split('/').length <= 20 && !/[\\:\0]/.test(name) && name.split('/').every(p => p && p !== '.' && p !== '..');
 
 // Reads a .tar.gz as it comes in. Links and other special entries are left out. -> Map of path -> hash of the content
 export async function unpack(stream, folder) {
-  const chunks = stream.pipe(createGunzip())[Symbol.asyncIterator](), found = new Map(), lfs = [];
+  const unzip = createGunzip(), chunks = unzip[Symbol.asyncIterator](), found = new Map(), lfs = [], halfway = cause => Object.assign(new UserError('The download from GitHub stopped halfway. OpenPBI tries again in 5 minutes.'), { cause });
+  pipeline(stream, unzip, () => {}); // unlike pipe(), this ends when the download breaks off. The error comes out of `chunks`.
   let have = Buffer.alloc(0), read = 0, kept = 0, long = null;
   async function take(size, keep = true) {
     if ((read += size) > MAX_READ) throw new UserError('This repository is too large.');
     const parts = [];
     while (size) {
-      if (!have.length) { const { value, done } = await chunks.next(); if (done) return null; have = value; }
+      if (!have.length) { const { value, done } = await chunks.next().catch(e => { throw /^Z_(?!BUF)/.test(e.code) ? e : halfway(e); }); if (done) throw halfway(); have = value; }
       const part = have.subarray(0, size);
       have = have.subarray(part.length);
       size -= part.length;
@@ -54,15 +55,15 @@ export async function unpack(stream, folder) {
     return Buffer.concat(parts);
   }
   const line = (block, from, length) => { const part = block.subarray(from, from + length), end = part.indexOf(0); return part.toString('utf8', 0, end < 0 ? length : end); };
-  for (let head; (head = await take(512)) && head[0];) {
-    const size = parseInt(line(head, 124, 12), 8) || 0, type = String.fromCharCode(head[156]), short = [line(head, 345, 155), line(head, 0, 100)].filter(Boolean).join('/'), full = Math.ceil(size / 512) * 512;
+  try { for (let head; (head = await take(512))[0];) {
+    const given = line(head, 124, 12).trim(), size = parseInt(given || '0', 8), type = String.fromCharCode(head[156]), short = [line(head, 345, 155), line(head, 0, 100)].filter(Boolean).join('/'), full = Math.ceil(size / 512) * 512;
+    if (!/^[0-7]*$/.test(given) || (type === 'x' && size > 65_536)) throw new Error('GitHub would not make such an archive.');
     if (type === 'x') { long = /(?:^|\n)\d+ path=(.*)\n/.exec((await take(full)).toString('utf8', 0, size))?.[1] ?? null; continue; }
     const name = (long ?? short).split('/').slice(1).join('/'); // the archive has one folder around everything
     long = null;
     const wanted = (type === '0' || type === '\0') && safe(name) && (REPORT.test(name) || MODEL.test(name) || ROWS.test(name));
     if (wanted && size > MAX_FILE) throw new UserError(`${name} is larger than 100 MB.`);
     const body = await take(full, wanted);
-    if (!body) throw new UserError('The download from GitHub stopped halfway. OpenPBI tries again in 5 minutes.');
     if (!wanted) continue;
     if ((kept += size) > MAX_KEPT || found.size >= MAX_FILES) throw new UserError('The reports and data files in this repository are too large.');
     const content = body.subarray(0, size);
@@ -70,7 +71,7 @@ export async function unpack(stream, folder) {
     fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true });
     fs.writeFileSync(path.join(folder, name), content);
     found.set(name, crypto.createHash('sha1').update(content).digest('hex'));
-  }
+  } } finally { unzip.destroy(); }
   return { found, lfs };
 }
 

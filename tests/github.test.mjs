@@ -12,7 +12,7 @@ import test, { after } from 'node:test';
 import { gzipSync } from 'node:zlib';
 
 const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-github-')));
-let files = {}, asked = [], commit = '';
+let files = {}, asked = [], commit = '', broken = null;
 const push = change => { files = { ...files, ...change }; for (const k in files) if (files[k] === null) delete files[k]; commit = crypto.createHash('sha1').update(JSON.stringify(files)).digest('hex'); };
 const entry = (name, body, type = '0') => {
   const head = Buffer.alloc(512), data = Buffer.from(body);
@@ -27,7 +27,12 @@ const server = http.createServer((request, answer) => {
   if (request.headers.authorization !== 'Bearer good') return send(404, '{}');
   if (request.url === '/repos/me/shop') return send(200, JSON.stringify({ full_name: 'me/shop', default_branch: 'main' }));
   if (request.url === '/repos/me/shop/commits/main') return request.headers['if-none-match'] === `"${commit}"` ? send(304) : send(200, commit, { ETag: `"${commit}"` });
-  if (request.url === `/repos/me/shop/tarball/${commit}`) return send(200, tar());
+  if (request.url === `/repos/me/shop/tarball/${commit}`) {
+    const pack = tar(), half = pack.subarray(0, pack.length / 2);
+    if (broken === 'ends') return send(200, half);
+    if (broken === 'breaks') { answer.writeHead(200); answer.write(half); return setTimeout(() => request.socket.destroy(), 100); }
+    return send(200, pack);
+  }
   send(404, '{}');
 });
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
@@ -101,6 +106,18 @@ test('a new design becomes a new version', async () => {
   await look(null);
   assert.equal(readInfo('shop').live, 'v2');
   assert.deepEqual((await rows('DISTINCT(Sales[Group])')).flat().sort(), ['Big']);
+});
+
+test('a download that stops halfway ends with a message, and the next one works', async () => {
+  push({ 'readme.md': 'hello again' });
+  for (broken of ['breaks', 'ends']) {
+    const late = AbortSignal.timeout(5000), said = await Promise.race([sync(id, admin.email).then(() => 'no problem', e => e.message), new Promise(done => late.addEventListener('abort', () => done('it never ends')))]);
+    assert.equal(said, 'The download from GitHub stopped halfway. OpenPBI tries again in 5 minutes.', broken);
+    assert.deepEqual([fs.existsSync(path.join(home, 'data', 'repos', id, commit)), listRepos()[0].problem], [false, said], 'nothing is left of it');
+  }
+  broken = null;
+  await look();
+  assert.deepEqual([listRepos()[0].commit, listRepos()[0].problem, readInfo('shop').live], [commit, null, 'v2']);
 });
 
 test('a design that cannot be read or has a table without rows leaves the version before', async () => {
@@ -297,6 +314,16 @@ test('files with very long names are passed over at once', async () => {
   const { found } = await unpack(Readable.from([gzipSync(Buffer.concat([...long.flatMap(name => [pax(name), entry('cut', '1')]), pax('x/a/b.Report/definition.pbir'), entry('cut', '{}'), Buffer.alloc(1024)]))]), path.join(home, 'long'));
   assert.ok(Date.now() - start < 2000, `it took ${Date.now() - start} ms`);
   assert.deepEqual([...found.keys()], ['a/b.Report/definition.pbir']);
+});
+
+test('an archive that GitHub would not make is refused, and very deep folders are passed over', async () => {
+  const read = (...parts) => unpack(Readable.from([gzipSync(Buffer.concat([...parts, Buffer.alloc(1024)]))]), path.join(home, 'odd')), odd = entry('x/a.csv', 'a\n1'), below = entry('x/b.csv', 'b\n1');
+  odd.write('\x80\0\0\0\0\0\0\0\0\0\x02\0', 124, 'latin1'); // the other way to write a number, for sizes that no file here may have
+  await assert.rejects(read(odd, below), 'a size that is no octal number');
+  await assert.rejects(read(entry('pax', '99 comment=' + 'x'.repeat(1e5) + '\n', 'x'), below), 'a very long note about a file');
+  await assert.rejects(unpack(Readable.from([gzipSync(below)]), path.join(home, 'odd')), /stopped halfway/, 'without its end');
+  const deep = n => 'x/' + 'a/'.repeat(n) + 'b.csv';
+  assert.deepEqual([...(await read(pax(deep(19)), entry('cut', '1'), pax(deep(20)), entry('cut', '1'))).found.keys()], [deep(19).slice(2)]);
 });
 
 test('a new query for a saved connection waits for an administrator, also in the first version', async () => {
