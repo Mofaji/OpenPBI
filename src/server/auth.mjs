@@ -28,11 +28,11 @@ function deviceOf(ctx, email) {
   const [id, given = ''] = (ctx.getCookie(MARK) ?? '').split('.'), right = sign(id, email);
   return given.length === right.length && crypto.timingSafeEqual(Buffer.from(given.padEnd(right.length).slice(0, right.length), 'latin1'), Buffer.from(right, 'latin1')) ? id : null;
 }
-// Events for one email address in 15 minutes: 5 from one place, and more from all places together. -> [key, highest number]
+// Events for one email address in 15 minutes: 5 from one place, and more from all places together. One place also gets 30 codes for all addresses together. -> [key, highest number]
 const LIMITS = { 'sign-in': [50, 'Too many failed attempts. Try again in 15 minutes.'], code: [20, 'Too many codes were asked for. Try again in 15 minutes.'] };
 const keysOf = (ctx, kind, email) => {
-  const device = deviceOf(ctx, email);
-  return device ? [[`${kind} ${email} ${device}`, 5]] : [[`${kind} ${email} ${(ctx.headers && getIP(ctx.headers, ctx.context.options)) ?? 'unknown'}`, 5], [`${kind} ${email}`, LIMITS[kind][0]]];
+  const device = deviceOf(ctx, email), place = (ctx.headers && getIP(ctx.headers, ctx.context.options)) ?? 'unknown';
+  return device ? [[`${kind} ${email} ${device}`, 5]] : [[`${kind} ${email} ${place}`, 5], [`${kind} ${email}`, LIMITS[kind][0]], ...(kind === 'code' ? [[`place ${place}`, 30]] : [])];
 };
 const isOver = (ctx, kind, email) => keysOf(ctx, kind, email).some(([key, max]) => over(key, max));
 const stop = (ctx, kind, email) => { if (isOver(ctx, kind, email)) throw new APIError('TOO_MANY_REQUESTS', { message: LIMITS[kind][1] }); };
@@ -89,9 +89,9 @@ const options = () => ({
         stop(ctx, 'code', email);
         note(ctx, 'code', email);
       }
-      // Someone else may have typed this address before. An account that was never confirmed makes way for the new one.
+      // Someone else may have typed this address before. An account that was never confirmed makes way for the new one, unless an administrator switched it off.
       // Its code goes with it.
-      if (ctx.path === '/sign-up/email') { run('DELETE FROM user WHERE email = ? AND emailVerified = 0', email); run('DELETE FROM verification WHERE identifier = ?', `email-verification-otp-${email}`); }
+      if (ctx.path === '/sign-up/email') { run('DELETE FROM user WHERE email = ? AND emailVerified = 0 AND blocked IS NOT 1', email); run('DELETE FROM verification WHERE identifier = ?', `email-verification-otp-${email}`); }
       // The code shows who owns the address, and the password shows that the account is the one they made. Without it, the newest code could confirm the account of a stranger who signed up a moment later.
       if (ctx.path === '/email-otp/verify-email') {
         const { password } = ctx.body, stored = pending(email), typed = typeof password === 'string' && password.length <= 200 ? password : '';

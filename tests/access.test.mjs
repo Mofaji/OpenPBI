@@ -122,6 +122,28 @@ test('signing in to an account that is not confirmed cannot send code after code
   for (const f of fs.readdirSync(path.join(DATA, 'outbox'))) fs.rmSync(path.join(DATA, 'outbox', f)); // their names are from the future
 });
 
+test('one place gets a limited number of codes for all addresses together', async t => {
+  const place = '10.9.9.7', ask = (email, ip) => call('email-otp/request-password-reset', { email }, undefined, ip);
+  mock.timers.enable({ apis: ['Date'], now: Date.now() }); t.after(() => mock.timers.reset());
+  for (let i = 0; i < 30; i++) { assert.equal((await ask(`nobody${i}@example.com`, place)).status, 200, `code ${i + 1}`); if (i % 3 === 2) mock.timers.tick(61_000); } // the library itself allows 3 in a minute
+  const said = await ask('nobody30@example.com', place);
+  assert.equal(said.status, 429); assert.match(said.message, /Too many codes/);
+  assert.equal((await ask('nobody30@example.com', '10.9.9.6')).status, 200, 'from another place');
+  mock.timers.tick(15 * 60_000);
+  assert.equal((await ask('nobody30@example.com', place)).status, 200, 'after 15 minutes');
+});
+
+test('an account that was switched off before it was confirmed stays off when its address signs up again', async () => {
+  const email = 'gil@example.com', row = () => one('SELECT id, blocked FROM user WHERE email = ?', email), sign = password => call('sign-up/email', { name: 'Gil', email, password });
+  const first = await sign(PASSWORD), { id } = row();
+  run('UPDATE user SET blocked = 1 WHERE id = ?', id);
+  const again = await sign('the second password');
+  assert.deepEqual([again.status, Object.keys(again).sort()], [first.status, Object.keys(first).sort()], 'the answer does not tell');
+  assert.deepEqual({ ...row() }, { id, blocked: 1 });
+  for (const password of ['the second password', PASSWORD]) assert.notEqual((await call('email-otp/verify-email', { email, otp: code(), password })).status, 200);
+  assert.deepEqual([(await signIn(email, PASSWORD)).status, (await signIn(email, 'the second password')).status], [403, 401]);
+});
+
 test('switched off, by invitation, short password', async () => {
   const { id } = await join('dan@example.com');
   run('UPDATE user SET blocked = 1 WHERE id = ?', id);
