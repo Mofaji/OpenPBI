@@ -325,6 +325,18 @@ test('the design of a report is read outside the website, and one that is too la
   await assert.rejects(openReport(again), e => e.code === 'SEMANTIC' && /larger than 20 MB/.test(e.message));
 });
 
+test('a refused version does not answer for the one that comes after it', async () => {
+  const { openReport } = await import('../src/engine/pool.mjs'), place = path.join(home, 'place'), big = path.join(place, 'report', 'definition', 'big.json');
+  const role = filter => { const { model } = JSON.parse(fs.readFileSync(path.join(dir, 'model.json'), 'utf8')); fs.writeFileSync(path.join(place, 'model.json'), JSON.stringify({ model: { ...model, roles: [{ name: 'R', modelPermission: 'read', tablePermissions: [{ name: 'Product', filterExpression: filter }] }] } })); };
+  fs.cpSync(dir, place, { recursive: true });
+  role('TRUE()'); fs.writeFileSync(big, ' '.repeat(21e6));
+  await assert.rejects(openReport(place), /larger than 20 MB/);
+  role('Product[Name] = "Mug"'); fs.rmSync(big);
+  const report = await openReport(place);
+  assert.deepEqual((await report.as({ user: 'a@example.com', roles: ['R'] }).query('EVALUATE ROW("n", COUNTROWS(Product))')).rows, [[1n]]);
+  report.close();
+});
+
 test('a process holds a few reports open, not every report that was ever read', async () => {
   const { openReport } = await import('../src/engine/pool.mjs'), dirs = Array.from({ length: 5 }, (_, i) => path.join(home, `many${i}`));
   for (const d of dirs) fs.cpSync(dir, d, { recursive: true });
