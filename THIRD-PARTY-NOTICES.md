@@ -4,6 +4,8 @@ OpenPBI is licensed under the GNU Affero General Public License, version 3 or la
 
 The packages that `npm ci`, `pip install` and the Docker build download keep their own licences. They come with each package.
 
+DuckDB downloads its connectors for databases, Excel files and web addresses the first time they are used. They come from the makers of DuckDB, under the MIT licence. Only the one for SQL Server, [mssql](https://github.com/hugr-lab/mssql-extension), is made by other people, also under the MIT licence.
+
 ## Power BI base themes
 
 `src/server/base-theme.json` and `src/server/base-theme-classic.json` hold default formatting for reports whose project does not bring its own base theme. They are shortened and changed copies of `Fluent2-CY26SU08.json` and `CY25SU12.json` from [microsoft/fabric-toolbox](https://github.com/microsoft/fabric-toolbox). The changed values were measured in Power BI Desktop. This does not mean that Microsoft endorses OpenPBI.

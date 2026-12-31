@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { count, over } from './limits.mjs';
 import { mailReady, sendMail, siteUrl } from './mail.mjs';
 import { coverFile, getReport, importReport, readInfo, rolesOf, ROOT, UserError } from './reports.mjs';
-import { all, brand, HOME, one, run } from './store.mjs';
+import { all, brand, HOME, log, one, run } from './store.mjs';
 
 const MONTH = 30 * 864e5, RANK = { viewer: 1, editor: 2 };
 const best = roles => roles.filter(Boolean).sort((a, b) => RANK[b] - RANK[a])[0] ?? null;
@@ -29,7 +29,7 @@ function tidy() {
   for (const { id } of all('SELECT id FROM report WHERE deleted < ?', Date.now() - MONTH)) {
     fs.rmSync(path.join(ROOT, id), { recursive: true, force: true });
     // Nothing may stay behind: a later report can get the same id.
-    run('DELETE FROM report WHERE id = ?', id); run("DELETE FROM access WHERE kind = 'report' AND target = ?", id); run('DELETE FROM member WHERE report = ?', id); run('DELETE FROM opened WHERE report = ?', id); run('DELETE FROM refresh WHERE report = ?', id); run('DELETE FROM refreshed WHERE report = ?', id); run('DELETE FROM project WHERE report = ?', id);
+    run('DELETE FROM report WHERE id = ?', id); run("DELETE FROM access WHERE kind = 'report' AND target = ?", id); run('DELETE FROM member WHERE report = ?', id); run('DELETE FROM opened WHERE report = ?', id); run('DELETE FROM refresh WHERE report = ?', id); run('DELETE FROM refreshed WHERE report = ?', id); run('DELETE FROM project WHERE report = ?', id); run('DELETE FROM held WHERE report = ?', id);
   }
 }
 
@@ -64,6 +64,7 @@ export function recent(user, count = 8) {
     .sort((a, b) => (opened.get(b.id) ?? 0) - (opened.get(a.id) ?? 0) || newest(a, b)).slice(0, count);
 }
 
+const named = (kind, id) => `the ${kind} "${one(`SELECT name FROM ${kind} WHERE id = ?`, id)?.name}"`;
 const rolesIn = (id, email) => all('SELECT role FROM member WHERE report = ? AND email = ? ORDER BY role', id, email).map(r => r.role);
 
 // The report itself, or null when this person may not open it. The two look the same to the browser.
@@ -88,10 +89,16 @@ export async function openFor(user, id, as) {
 }
 export const noteOpened = (user, id) => run('INSERT INTO opened VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET at = excluded.at', user.email, id, Date.now());
 
+// The roles of the live version with their filters, as text.
+const filters = id => { try { return JSON.stringify(JSON.parse(fs.readFileSync(path.join(ROOT, id, readInfo(id).live, 'model.json'), 'utf8')).model.roles ?? []); } catch { return null; } };
 // File on disk -> new report, or the next version of the report with that name in the workspace.
 export async function publish(user, file, name, where, tell) {
   const { id, known } = place(user, name, where);
-  if (known) return importReport(file, name, id, { tell, needs: rolesInUse(id) });
+  if (known) {
+    const before = filters(id), done = await importReport(file, name, id, { tell, needs: rolesInUse(id) });
+    if (before && filters(id) !== before) log(user.email, `Changed the row-level security of the report "${name}" with a new file`);
+    return done;
+  }
   try { return await importReport(file, name, id, { tell }); } catch (e) { run('DELETE FROM report WHERE id = ?', id); throw e; }
 }
 export const rolesInUse = id => all('SELECT DISTINCT role FROM member WHERE report = ?', id).map(r => r.role);
@@ -120,11 +127,12 @@ const onTarget = (user, { kind, id }) => kind === 'workspace' ? inWorkspace(user
 const ACTIONS = {
   addWorkspace: [{ name: Name }, isAdmin, (_, { name }) => { const id = crypto.randomUUID(); run('INSERT INTO workspace VALUES (?, ?)', id, name); return { id }; }],
   renameWorkspace: [{ id: Id, name: Name }, isAdmin, (_, { id, name }) => { run('UPDATE workspace SET name = ? WHERE id = ?', name, id); }],
-  removeWorkspace: [{ id: Id }, isAdmin, (_, { id }) => {
+  removeWorkspace: [{ id: Id }, isAdmin, (user, { id }) => {
     if (id === HOME) throw new UserError('This workspace is always there. You can rename it.');
     if (one('SELECT 1 AS yes FROM report WHERE workspace = ? AND deleted IS NULL', id)) throw new UserError('Move or delete the reports in this workspace first.');
     run('UPDATE report SET workspace = ?, folder = NULL WHERE workspace = ?', HOME, id);
     run("DELETE FROM access WHERE kind = 'workspace' AND target = ?", id);
+    log(user.email, `Removed ${named('workspace', id)}`);
     run('DELETE FROM workspace WHERE id = ?', id);
   }],
   // ponytail: one level of folders. Add a parent column when someone needs folders inside folders.
@@ -132,8 +140,10 @@ const ACTIONS = {
   renameFolder: [{ id: Id, name: Name }, onFolder, (_, { id, name }) => { run('UPDATE folder SET name = ? WHERE id = ?', name, id); }],
   removeFolder: [{ id: Id }, onFolder, (_, { id }) => { run('DELETE FROM folder WHERE id = ?', id); }], // its reports move up to the workspace
   renameReport: [{ id: Id, name: Name }, onReport, (_, { id, name }) => { run('UPDATE report SET name = ? WHERE id = ?', name, id); }],
-  moveReport: [{ id: Id, workspace: Id, folder: Id.nullable() }, (user, { id, workspace }) => { const from = one('SELECT workspace FROM report WHERE id = ?', id)?.workspace; return !!from && workspaceRole(user, from) === 'editor' && workspaceRole(user, workspace) === 'editor'; }, (_, { id, workspace, folder }) => {
+  moveReport: [{ id: Id, workspace: Id, folder: Id.nullable() }, (user, { id, workspace }) => { const from = one('SELECT workspace FROM report WHERE id = ?', id)?.workspace; return !!from && workspaceRole(user, from) === 'editor' && workspaceRole(user, workspace) === 'editor'; }, (user, { id, workspace, folder }) => {
     if (!one('SELECT 1 AS yes FROM workspace WHERE id = ?', workspace) || (folder && !one('SELECT 1 AS yes FROM folder WHERE id = ? AND workspace = ?', folder, workspace))) throw new UserError('This place no longer exists.');
+    const from = one('SELECT workspace FROM report WHERE id = ?', id).workspace;
+    if (from !== workspace) log(user.email, `Moved ${named('report', id)} from ${named('workspace', from)} to ${named('workspace', workspace)}`);
     run('UPDATE report SET workspace = ?, folder = ? WHERE id = ?', workspace, folder, id);
   }],
   removeReport: [{ id: Id }, inItsWorkspace, (_, { id }) => { run('UPDATE report SET deleted = ? WHERE id = ?', Date.now(), id); }],
@@ -144,8 +154,9 @@ const ACTIONS = {
     return { rls: secured.some(r => { const info = readInfo(r); return info && rolesOf(info).length; }), people: list(kind, id), link: `${siteUrl()}/${kind === 'report' ? 'r' : 'w'}/${id}`, ...(above && { above: { id: above.workspace, name: above.workspaceName, manage: workspaceRole(user, above.workspace) === 'editor', count: list('workspace', above.workspace).length } }), admins: all("SELECT email, name FROM user WHERE role = 'admin' AND blocked = 0") };
   }],
   share: [{ kind: Kind, id: Id, email: Email, role: z.enum(['viewer', 'editor']) }, onTarget, async (user, { kind, id, email, role }) => {
-    const fresh = !one('SELECT 1 AS yes FROM access WHERE kind = ? AND target = ? AND email = ?', kind, id, email);
+    const before = granted({ email }, kind, id), fresh = !before;
     run('INSERT INTO access VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET role = excluded.role', kind, id, email, role);
+    if (before !== role) log(user.email, `Shared ${named(kind, id)} with ${email} as ${role}`);
     if (!fresh || !mailReady()) return { mailed: false };
     // Nobody can use this server to send email after email to strangers.
     if (!user.admin && over('share ' + user.email, 50)) return { mailed: false, problem: 'The access is saved, but no email was sent: you already sent 50 emails today. Send the link yourself.' };
@@ -156,8 +167,8 @@ const ACTIONS = {
       return { mailed: true };
     } catch { return { mailed: false, problem: 'The access is saved, but the email could not be sent.' }; }
   }],
-  unshare: [{ kind: Kind, id: Id, email: Email }, onTarget, (_, { kind, id, email }) => {
-    run('DELETE FROM access WHERE kind = ? AND target = ? AND email = ?', kind, id, email);
+  unshare: [{ kind: Kind, id: Id, email: Email }, onTarget, (user, { kind, id, email }) => {
+    if (run('DELETE FROM access WHERE kind = ? AND target = ? AND email = ?', kind, id, email)) log(user.email, `Stopped sharing ${named(kind, id)} with ${email}`);
     // Someone who gets access again later starts without a role.
     run(`DELETE FROM member WHERE email = ? AND report ${kind === 'report' ? '= ?' : 'IN (SELECT id FROM report WHERE workspace = ?)'}`, email, id);
   }],
@@ -181,9 +192,10 @@ const ACTIONS = {
     const people = all("SELECT DISTINCT a.email, u.name, u.role = 'admin' AS admin FROM access a LEFT JOIN user u ON u.email = a.email AND u.emailVerified = 1 WHERE (a.kind = 'report' AND a.target = ?) OR (a.kind = 'workspace' AND a.target = ?) ORDER BY a.email", id, workspace);
     return { roles, people: people.filter(p => reportRole({ email: p.email, admin: !!p.admin }, id) === 'viewer').map(({ email, name }) => ({ email, name, roles: rolesIn(id, email) })) };
   }],
-  setRoles: [{ id: Id, email: Email, roles: z.array(z.string().max(300)).max(200) }, onReport, (_, { id, email, roles }) => {
+  setRoles: [{ id: Id, email: Email, roles: z.array(z.string().max(300)).max(200) }, onReport, (user, { id, email, roles }) => {
     const known = rolesOf(readInfo(id));
     if (!roles.every(r => known.includes(r))) throw new UserError('This role no longer exists. Open the list again.');
+    if (String(rolesIn(id, email)) !== String([...new Set(roles)].sort())) log(user.email, `Set the roles of ${email} in ${named('report', id)} to ${roles.join(', ') || 'none'}`);
     run('DELETE FROM member WHERE report = ? AND email = ?', id, email);
     for (const role of new Set(roles)) run('INSERT INTO member VALUES (?, ?, ?)', id, role, email);
   }],

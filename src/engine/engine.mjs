@@ -4,16 +4,7 @@ import path from 'node:path';
 import { DuckDBInstance } from '@duckdb/node-api';
 import { createCompiler } from 'dax-sql';
 import { tmslToModel } from 'dax-sql/formats/tmsl.js';
-import { Compiler } from '../../node_modules/dax-sql/src/compiler.js'; // not one of its public parts
-import { fn } from '../../node_modules/dax-sql/src/ir.js';
-import './months.mjs';
-
-// dax-sql 0.4 and 0.5 leave a date as it is in three places where Power BI takes its day number: number - date, -date and DIVIDE.
-const { scalar } = Compiler.prototype, isDate = x => x.t === 'date' || x.t === 'datetime', dayNumber = x => isDate(x) ? fn('date_serial', [x], 'double', { strict: true }) : x;
-Compiler.prototype.scalar = function (...args) {
-  const x = scalar.apply(this, args), fix = x.k === 'op' ? x.op === 'neg' || (x.op === 'sub' && !isDate(x.a[0])) : x.k === 'fn' && x.name === 'divide';
-  return fix && x.a.some(isDate) ? { ...x, a: x.a.map(dayNumber), t: 'double' } : x;
-};
+import './repairs.mjs';
 
 // Four places where the SQL from dax-sql is stricter than Power BI, or does not run:
 // - INT(TRUE()) becomes floor(BOOLEAN), which DuckDB refuses. Our macro casts first.
@@ -23,6 +14,8 @@ Compiler.prototype.scalar = function (...args) {
 // - XIRR uses columns of several levels inside a lambda, and DuckDB 1.5 does not find them there. Subqueries calculate the same.
 export const MULTIPLE = 'A table of multiple values was supplied where a single value was expected.', MARK = '\u0001multiple values';
 export const adapt = sql => strict(sql.replaceAll(`CAST(error('${MULTIPLE}') AS VARCHAR)`, `'${MARK}'`));
+// How a query over imported data is written.
+export const IMPORTED = { tableSource: t => quote(t.name), columnNames: 'dax', semantics: 'import' };
 // The same without the marker: every such error stops the query.
 const strict = sql => sql
   .replaceAll('power(10e0, (14 -', 'pb_ten((14 -')
@@ -81,11 +74,9 @@ export async function openReport(dir, data = dir) {
   const setup = await db.connect();
   await setup.run('SET enable_external_access = false');
   await setup.run('SET lock_configuration = true');
-  // An imported table has DAX's blank row only when a fact refers to a key the table lacks. The compiler assumes it always does.
-  const source = { tableSource: t => quote(t.name), columnNames: 'dax' };
-  const check = createCompiler(model, source).factsCheck();
+  // Which relationships have rows without a match is looked up once, and not again in every query. A table has DAX's blank row only then.
+  const check = createCompiler(model, IMPORTED).factsCheck();
   const facts = check.sql ? check.read((await setup.runAndReadAll(check.sql)).getRowsJS()[0]) : undefined;
-  for (const r of model.relationships ?? []) r.assumeIntegrity = facts?.orphans[`${r.name}|${r.from.table}|${r.from.column}`] === false;
   setup.closeSync();
 
   // Does any formula ask who is looking? Then an answer belongs to one person, also without roles.
@@ -111,7 +102,7 @@ export async function openReport(dir, data = dir) {
     if (roleNames.size && !unrestricted && !roles.length) throw new Error('No role assigned for this report');
     for (const r of roles) if (!roleNames.has(r)) throw new Error(`Unknown role: ${r}`);
     const compiler = createCompiler(model, {
-      ...source, ...(facts && { facts }), ...(user ? { user } : {}), ...(roles.length && !unrestricted ? { roles } : {}),
+      ...IMPORTED, ...(facts && { facts }), ...(user ? { user } : {}), ...(roles.length && !unrestricted ? { roles } : {}),
     });
     return {
       compile: dax => compiler.compileAll(full(dax)),

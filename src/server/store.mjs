@@ -29,6 +29,9 @@ export function db() {
       CREATE TABLE IF NOT EXISTS refreshed (report TEXT NOT NULL, at INTEGER NOT NULL, ms INTEGER NOT NULL, by TEXT, problem TEXT, rows TEXT);
       CREATE TABLE IF NOT EXISTS repo (id TEXT PRIMARY KEY, name TEXT NOT NULL, branch TEXT NOT NULL, token TEXT, workspace TEXT NOT NULL, by_ TEXT NOT NULL, commit_ TEXT, etag TEXT, found TEXT, rows_ TEXT, checked INTEGER, problem TEXT);
       CREATE TABLE IF NOT EXISTS project (report TEXT PRIMARY KEY, repo TEXT NOT NULL, path TEXT NOT NULL, live TEXT, commit_ TEXT, tried TEXT, held TEXT, approved TEXT);
+      -- What came from GitHub and waits for an administrator. name: a table whose rows decide who sees what, or '' for the design. what: the change, or the reason for the design.
+      CREATE TABLE IF NOT EXISTS held (report TEXT NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL, what TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (report, name));
+      CREATE TABLE IF NOT EXISTS log (at INTEGER NOT NULL, by TEXT NOT NULL, what TEXT NOT NULL);
       INSERT OR IGNORE INTO workspace VALUES ('${HOME}', 'General');`);
     return file;
   })();
@@ -40,6 +43,9 @@ export const run = (sql, ...values) => db().prepare(sql).run(...values).changes;
 
 export const setting = key => { const row = one('SELECT value FROM setting WHERE key = ?', key); return row && JSON.parse(row.value); };
 export const saveSetting = (key, value) => run('INSERT INTO setting VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, JSON.stringify(value));
+
+// Writes down who changed what people may open, see or do. It names people, so it is kept for a year and not for ever.
+export const log = (by, what) => { run('INSERT INTO log VALUES (?, ?, ?)', Date.now(), by, what); run('DELETE FROM log WHERE at < ?', Date.now() - 365 * 864e5); };
 
 // Passwords of other services are kept encrypted, so a copy of the database file alone does not reveal them.
 // The text in the key is the old name of the product. It must stay: with another text, no saved password can be read.
@@ -59,4 +65,4 @@ export function brand() {
   const { name = DEFAULT_NAME, logo, color = null } = setting('brand') ?? {};
   return { name, own: name !== DEFAULT_NAME, logo: logo ? `/api/brand?${logo.version}` : null, color };
 }
-export const signUpRule = () => setting('signUp') ?? 'anyone'; // or 'invited'
+export const signUpRule = () => setting('signUp') ?? 'invited'; // or 'anyone'

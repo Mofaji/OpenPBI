@@ -1,18 +1,20 @@
 // Loads new rows into a copy of a report's data. The website starts this in its own process, which can crash or hang without harm.
 // In (stdin): { folder, out, extensions, tables: { name: { source, sql } }, sources: { id: { name, kind, config, password } } }, or { test: source, extensions }.
 // A new version from GitHub has a model and no rows yet. Then `base` says where rows can be kept from: { folder, data } of the version before, or null.
-// Out: lines "@percent text", then one line of JSON: { rows } or { problems: [text] }.
+// Rows from GitHub that decide who sees what need the hash of their change in `approved`, compared with what people see now: live: { folder, data }.
+// Out: lines "@percent text", then one line of JSON: { rows } or { problems: [text] }, and `held`: the tables that keep their rows from before until an administrator approves the change.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { rootCertificates } from 'node:tls';
 import { DuckDBInstance, StatementType } from '@duckdb/node-api';
 import { quote } from '../src/engine/engine.mjs';
-import { compare, label, nameTypes, plan, recalculate, sqlType } from '../src/engine/recalc.mjs';
+import { compare, deciding, label, nameTypes, oneSpelling, plan, recalculate, sqlType } from '../src/engine/recalc.mjs';
 import { attach, KINDS, text } from '../src/engine/sources.mjs';
 
-const job = JSON.parse(fs.readFileSync(0, 'utf8')), passwords = Object.values(job.sources ?? { x: job.test }).map(s => s.password).filter(Boolean);
+const job = JSON.parse(fs.readFileSync(0, 'utf8')), passwords = Object.values(job.sources ?? { x: job.test }).map(s => s.password).filter(Boolean), held = [];
 const clean = e => passwords.reduce((t, p) => t.replaceAll(p, '***'), String(e?.message ?? e).replace(/^(\w+ Error: )+/, '').replace(/ (at|with parameters) "(sslmode=[^"]*)?"/, '').replace(/\s*LINE \d+:[\s\S]*$/, '').trim()).slice(0, 400);
-const end = answer => { fs.writeSync(1, JSON.stringify(answer) + '\n'); process.exit(); };
+const end = answer => { fs.writeSync(1, JSON.stringify({ ...answer, held }) + '\n'); process.exit(); };
 const tell = (percent, what) => fs.writeSync(1, `@${Math.round(percent)} ${what}\n`);
 process.on('uncaughtException', e => end({ problems: [clean(e)] }));
 
@@ -93,13 +95,15 @@ if (known.length && !checked[checkedKey]) {
 // 2. Load the tables. Every query is tried, so that one run shows all that is wrong.
 const con = await open(path.join(job.out, 'data.duckdb')), problems = [], TEMP = '"openpbi load"';
 const about = name => job.sources[job.tables[name].source], order = [...loaded].sort((a, b) => (about(a)?.kind === 'files') - (about(b)?.kind === 'files') || String(about(a)?.config.folder).localeCompare(String(about(b)?.config.folder)));
-if (was) await con.run(`ATTACH ${text(path.join(job.base?.data ?? home, 'data.duckdb'))} AS old (READ_ONLY)`);
+const before = job.base?.data ?? home, shown = !job.live ? null : was && job.live.data === before ? 'old' : 'live'; // one file cannot be attached twice
+const keep = (t, columns, from) => con.run(`CREATE OR REPLACE TABLE ${quote(t.name)} AS SELECT ${columns.map(c => `CAST(${quote(c.name)} AS ${sqlType(c)}) AS ${quote(c.name)}`).join(', ')} FROM ${from}.${quote(t.name)}`);
+if (was) await con.run(`ATTACH ${text(path.join(before, 'data.duckdb'))} AS old (READ_ONLY)`);
+if (shown === 'live') await con.run(`ATTACH ${text(path.join(job.live.data, 'data.duckdb'))} AS live (READ_ONLY)`);
 for (const t of tables) if (was && !loaded.includes(t.name) && !stale.has(t.name)) {
   const stay = t.columns.filter(c => !isStale(t, c) && c.type !== 'calculated' && kept(t, c));
   if (!stay.length) continue; // only measures, or a field parameter that is new
-  try { await con.run(`CREATE TABLE ${quote(t.name)} AS SELECT ${stay.map(c => `CAST(${quote(c.name)} AS ${sqlType(c)}) AS ${quote(c.name)}`).join(', ')} FROM old.${quote(t.name)}`); } catch (e) { problems.push(`${t.name}: the rows from before do not fit the new types. Give the table a query. ${clean(e)}`); }
+  try { await keep(t, stay, 'old'); } catch (e) { problems.push(`${t.name}: the rows from before do not fit the new types. Give the table a query. ${clean(e)}`); }
 }
-if (was) await con.run('DETACH old');
 const attached = new Map(), folders = new Set(order.map(about).filter(s => s?.kind === 'files').map(s => s.config.folder));
 if (folders.size > 1) end({ problems: ['The tables of one report can come from one folder of files. Put the files in one folder.'] });
 for (const [n, name] of order.entries()) {
@@ -140,13 +144,33 @@ async function take(table, wanted) {
   const bad = values.map((v, i) => [v, Number(checks[0][2 * i]), checks[0][2 * i + 1]]).filter(([, n]) => n);
   if (bad.length) throw new Error(bad.slice(0, 5).map(([v, n, example]) => `Column ${v.c.source} has ${n} ${n === 1 ? 'value that is' : 'values that are'} not ${{ BIGINT: 'a whole number', DOUBLE: 'a number', 'DECIMAL(19,4)': 'a number', TIMESTAMP: 'a date', BOOLEAN: 'true or false' }[v.to]}, such as "${String(example).slice(0, 40)}".`).join(' '));
   await con.run(`CREATE TABLE ${quote(table.name)} AS SELECT ${values.map(v => `CAST(${v.from} AS ${v.to}) AS ${quote(v.c.name)}`).join(', ')} FROM ${TEMP}`);
-  // Power BI sees "ab" and "AB" as one value and keeps the spelling that comes first.
-  for (const c of table.columns) if (c.dataType === 'string' && wanted.some(w => w.name === c.name)) await con.run(`UPDATE ${quote(table.name)} SET ${quote(c.name)} = first.spelling FROM (SELECT lower(${quote(c.name)}) AS word, arg_min(${quote(c.name)}, rowid) AS spelling FROM ${quote(table.name)} GROUP BY 1 HAVING count(DISTINCT ${quote(c.name)}) > 1) AS first WHERE lower(${quote(c.name)}) = first.word`);
+  for (const c of table.columns) if (c.dataType === 'string' && wanted.some(w => w.name === c.name)) await oneSpelling(con, table.name, c.name);
 }
 await con.run(`DROP TABLE IF EXISTS ${TEMP}`);
 if (problems.length) end({ problems });
 
-// 3. Relationships need what Power BI needs: a key that is there once, and the same spelling on both sides.
+// 3. Whoever can push to the repository has no say in who sees which rows. So the rows from there that decide it stay as they are until an administrator approves the change.
+if (shown && bim.model.roles?.length) {
+  const now = new Map(read('model.json', job.live.folder).model.tables.map(t => [t.name, t.columns.map(c => c.name)])), saved = fresh && job.base?.folder !== job.live.folder;
+  for (const [name, decide] of deciding(bim, from)) {
+    // A table or column that is new came with a commit that an administrator approved.
+    const t = tables.find(t => t.name === name), there = now.get(name) ?? [], columns = t.columns.map(c => c.name).filter(c => decide.has(c) && there.includes(c));
+    if (!columns.length || !(loaded.includes(name) ? about(name).repo : saved)) continue;
+    const some = columns.map(c => `CAST(${quote(c)} AS VARCHAR)`).join(', '), c = columns.map((_, i) => 'c' + i);
+    const change = await rows(con, `SELECT ${c.map(c => `min(${c})`).join(', ')}, CAST(sum(n) AS INTEGER) FROM (SELECT ${some}, 1 FROM ${quote(name)} UNION ALL SELECT ${some}, -1 FROM ${shown}.${quote(name)}) AS x(${c.join(', ')}, n) GROUP BY ${c.map(c => `lower(${c})`).join(', ')} HAVING sum(n) <> 0 ORDER BY ALL`);
+    const hash = createHash('sha256').update(JSON.stringify([name, columns, change])).digest('hex'), total = sign => change.reduce((n, row) => n + Math.max(0, sign * row.at(-1)), 0);
+    if (!change.length || job.approved?.includes(hash)) continue;
+    held.push({ name, hash, columns, added: total(1), removed: total(-1), rows: change.slice(0, 200) });
+    const own = t.columns.filter(c => !from.tables[name].columns.find(x => x.name === c.name).expression);
+    if (own.every(c => there.includes(c.name))) await keep(t, own, shown);
+    else problems.push(`${name} has new columns, and its rows that decide who sees what changed too. An administrator has to approve these rows first.`);
+  }
+}
+if (was) await con.run('DETACH old');
+if (shown === 'live') await con.run('DETACH live');
+if (problems.length) end({ problems });
+
+// 4. Relationships need what Power BI needs: a key that is there once, and the same spelling on both sides.
 const relationships = bim.model.relationships ?? [], isReady = (table, column) => !stale.has(table) && !stale.has(label({ table, column }));
 async function keys(ready) {
   const found = [], seen = new Set();
@@ -172,7 +196,7 @@ await spelling(isReady);
 problems.push(...await keys(isReady));
 if (problems.length) end({ problems });
 
-// 4. Everything that is calculated.
+// 5. Everything that is calculated.
 const failed = await recalculate(con, bim, from, steps, (what, n, all) => tell(70 + 25 * n / all, `Calculating ${what}`));
 if (failed.length) end({ problems: failed.slice(0, 8).map(f => `${label(f.step)} could not be calculated. ${clean(f.message)}`) });
 await spelling(() => true);

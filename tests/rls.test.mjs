@@ -13,9 +13,9 @@ execFileSync(process.execPath, ['--no-warnings', 'scripts/demo.mjs', 'rls']);
 const { getAuth } = await import('../src/server/auth.mjs');
 const { act, mayCover, mayDraw, openFor, sharedWith, workspace } = await import('../src/server/library.mjs');
 const { queryVisual, warm } = await import('../src/server/query.mjs');
-const { saveCover } = await import('../src/server/reports.mjs');
+const { getReport, saveCover, withOldAnswers } = await import('../src/server/reports.mjs');
 const { openReport } = await import('../src/engine/engine.mjs');
-const { db } = await import('../src/server/store.mjs');
+const { all: rowsOf, db } = await import('../src/server/store.mjs');
 await getAuth(); // makes the tables for accounts
 after(() => { db().close(); try { fs.rmSync(DATA, { recursive: true, force: true }); } catch { /* Windows keeps the open DuckDB file */ } });
 
@@ -49,7 +49,7 @@ test('a line break or a tab before USERPRINCIPALNAME does not mix the rows of tw
   for (const [id, space] of [['lines', '\n'], ['tabs', '\n\t']]) {
     const home = path.join(DATA, 'reports', id), file = path.join(home, 'v1', 'model.json');
     fs.cpSync(path.join(DATA, 'reports', ID), home, { recursive: true });
-    fs.rmSync(path.join(home, 'v1', 'answers.jsonl'), { force: true });
+    for (const f of fs.readdirSync(path.join(home, 'v1'))) if (f.startsWith('answers')) fs.rmSync(path.join(home, 'v1', f));
     const model = JSON.parse(fs.readFileSync(file, 'utf8')), own = model.model.roles.find(r => r.name === 'Own region').tablePermissions[0];
     own.filterExpression = own.filterExpression.replace(' USERPRINCIPALNAME', space + 'USERPRINCIPALNAME');
     assert.ok(own.filterExpression.includes(space + 'USERPRINCIPALNAME'));
@@ -83,6 +83,18 @@ test('a role filter that finds several values for a person gives no rows at all'
     assert.deepEqual((await report.as({ unrestricted: true, user: 'twice@example.com' }).query('EVALUATE DISTINCT(Sales[Region])')).rows.flat().sort(), every);
     report.close();
   }
+});
+
+// Another engine can give another number for the same question.
+test('answers that an older engine kept on disk are not used', async () => {
+  const copy = id => { const v1 = path.join(DATA, 'reports', id, 'v1'); fs.cpSync(path.join(DATA, 'reports', ID), path.join(v1, '..'), { recursive: true }); for (const f of fs.readdirSync(v1)) if (f.startsWith('answers')) fs.rmSync(path.join(v1, f)); return v1; };
+  const older = copy('older'), newer = copy('newer'), line = JSON.stringify({ dax: 'EVALUATE ROW("v", 1)', rows: [[2]] }) + '\n';
+  fs.writeFileSync(path.join(older, 'answers.jsonl'), line);
+  assert.deepEqual(withOldAnswers(), ['older']);
+  const { answers, cache } = await getReport('older');
+  assert.deepEqual([cache.size, fs.existsSync(path.join(older, 'answers.jsonl')), withOldAnswers()], [0, false, []]);
+  fs.writeFileSync(path.join(newer, path.basename(answers)), line);
+  assert.equal((await getReport('newer')).cache.size, 1);
 });
 
 // "A published version never changes, so an answer stays right" is not true for a formula that asks for the date or the time.
@@ -139,6 +151,8 @@ test('no role means closed, and only editors can look as someone else', async ()
   await assert.rejects(act(person('ana'), { action: 'setRoles', id: ID, email: 'ana@example.com', roles: ['Europe'] }), /permission/);
   await assert.rejects(act(person('ana'), { action: 'security', id: ID }), /permission/);
   await assert.rejects(act(boss, { action: 'setRoles', id: ID, email: 'ana@example.com', roles: ['Nope'] }), /no longer exists/);
+  await act(boss, { action: 'setRoles', id: ID, email: 'ana@example.com', roles: ['Own region'] }); // as it was
+  assert.deepEqual(rowsOf("SELECT by, what FROM log WHERE what LIKE 'Set the roles of ana@%'").slice(0, 1).map(l => [l.by, l.what]), [['boss@example.com', 'Set the roles of ana@example.com in the report "Sales by region" to Own region']]);
   const { report } = await openFor(boss, ID);
   await assert.rejects(queryVisual({ ...report, who: undefined }, find(report, 'Card')), /who asks/);
 });
@@ -149,8 +163,8 @@ test('the picture with all rows is not shown to people who see some, and nothing
   assert.equal(mayCover(boss, ID), true);
   assert.equal(mayCover(person('ana'), ID), false);
   assert.equal(sharedWith(person('ana'))[0].cover, false);
-  const file = path.join(DATA, 'reports', ID, 'v1', 'answers.jsonl');
-  if (fs.existsSync(file)) assert.ok(!/ana@example|Own region/.test(fs.readFileSync(file, 'utf8')));
+  const folder = path.join(DATA, 'reports', ID, 'v1');
+  for (const f of fs.readdirSync(folder)) if (f.startsWith('answers')) assert.ok(!/ana@example|Own region/.test(fs.readFileSync(path.join(folder, f), 'utf8')));
 });
 
 test('only an editor sends the picture, and not when everybody would see what a formula shows to one person', async () => {

@@ -8,12 +8,13 @@ import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import { createGunzip } from 'node:zlib';
 import { z } from 'zod';
+import { ownEnv } from '../engine/pool.mjs';
 import { suggest, typed } from '../engine/sources.mjs';
 import { place } from './library.mjs';
 import { mailReady, sendMail, siteUrl } from './mail.mjs';
-import { idle, refresh, state } from './refresh.mjs';
+import { idle, refresh, refreshAgain, state } from './refresh.mjs';
 import { PYTHON, readInfo, ROOT, UserError } from './reports.mjs';
-import { all, DATA, one, run, seal, unseal } from './store.mjs';
+import { all, DATA, log, one, run, seal, unseal } from './store.mjs';
 
 const API = process.env.GITHUB_API ?? 'https://api.github.com', HERE = /* turbopackIgnore: true */ process.cwd(); // another address: a GitHub Enterprise server
 const EVERY = 5 * 60e3, MAX_FILE = 100 * 2 ** 20, MAX_KEPT = 2 ** 30, MAX_READ = 4 * 2 ** 30, MAX_FILES = 50_000;
@@ -163,7 +164,7 @@ export async function build(id, { repo, project, wanted }, tables, sources) {
   run('UPDATE project SET tried = ? WHERE report = ?', wanted, id);
   fs.rmSync(next, { recursive: true, force: true, maxRetries: 3 });
   fs.mkdirSync(next, { recursive: true });
-  const start = async (program, args) => { try { await promisify(execFile)(program, args, { timeout: 180e3, windowsHide: true, maxBuffer: 1e7 }); } catch (e) { fs.rmSync(next, { recursive: true, force: true }); if (e.code === 2) throw new UserError(e.stderr.trim().replace(/^Refused: /, '')); console.error(e); throw new UserError('This project could not be read. The reason is in the log of the server.'); } };
+  const start = async (program, args) => { try { await promisify(execFile)(program, args, { env: ownEnv(), timeout: 180e3, windowsHide: true, maxBuffer: 1e7 }); } catch (e) { fs.rmSync(next, { recursive: true, force: true }); if (e.code === 2) throw new UserError(e.stderr.trim().replace(/^Refused: /, '')); console.error(e); throw new UserError('This project could not be read. The reason is in the log of the server.'); } };
   await start(process.execPath, ['--no-warnings', path.join(HERE, 'scripts', 'project.mjs'), path.join(folder, project.path), path.join(folder, project.model), next]);
   const model = JSON.parse(fs.readFileSync(path.join(next, 'sources.json'), 'utf8')), chosen = { ...tables }, own = {}, known = new Set(before ? Object.keys(JSON.parse(fs.readFileSync(path.join(from, 'sources.json'), 'utf8')).tables) : []);
   // Rows that were saved in Desktop and committed (.pbi/cache.abf) win over those of the version before.
@@ -194,13 +195,13 @@ export function inRepo(files, place) {
   return best.length && best[0][0] !== best[1]?.[0] ? best[0][1] : null;
 }
 export const published = (id, wanted, commit) => run('UPDATE project SET live = ?, commit_ = ?, held = NULL, approved = NULL WHERE report = ?', wanted, commit, id);
-export const hold = (id, wanted) => run('UPDATE project SET held = ? WHERE report = ?', wanted, id);
+export const hold = (id, wanted, why) => { run('UPDATE project SET held = ? WHERE report = ?', wanted, id); run("INSERT OR REPLACE INTO held VALUES (?, '', ?, ?, 0)", id, wanted, why); };
 
 // ---- the settings page ----
 export const listRepos = () => all('SELECT * FROM repo ORDER BY name COLLATE NOCASE').map(open).map(({ token, etag, rows_, found, by_, commit_, ...r }) => {
   const reports = followed(r.id);
   return { ...r, commit: commit_, private: !!token, busy: busy.has(r.id), workspaceName: one('SELECT name FROM workspace WHERE id = ?', r.workspace)?.name, lfs: found?.lfs ?? [], projects: [
-    ...(found?.list ?? []).map(({ path: place, name, problem, design }) => { const p = reports.find(x => x.path === place), last = p && one('SELECT at, problem FROM refreshed WHERE report = ? ORDER BY at DESC LIMIT 1', p.report); return { path: place, name, problem, ...(p && { report: p.report, live: !!readInfo(p.report), current: p.live === design, commit: p.commit_, held: p.held === design, run: state(p.report)?.text, last }) }; }),
+    ...(found?.list ?? []).map(({ path: place, name, problem, design }) => { const p = reports.find(x => x.path === place), last = p && one('SELECT at, problem FROM refreshed WHERE report = ? ORDER BY at DESC LIMIT 1', p.report); return { path: place, name, problem, ...(p && { report: p.report, live: !!readInfo(p.report), current: p.live === design, commit: p.commit_, held: p.held === design && (one("SELECT what FROM held WHERE report = ? AND name = ''", p.report)?.what ?? 'It waits for your approval.'), rows: one("SELECT count(*) AS n FROM held WHERE report = ? AND name <> '' AND NOT approved", p.report).n, run: state(p.report)?.text, last }) }; }),
     ...reports.filter(p => !found?.list.some(x => x.path === p.path)).map(p => ({ path: p.path, name: p.name, report: p.report, live: !!readInfo(p.report), current: true, commit: p.commit_, problem: 'It is no longer in the repository. The report stays as it is.' }))] };
 });
 
@@ -221,7 +222,8 @@ const ACTIONS = {
   fetch: [{ id: Id }, ({ id }, user) => sync(id, user.email)],
   // The reports stay, with the rows they have.
   disconnect: [{ id: Id }, async ({ id }) => {
-    for (const f of all('SELECT report, tables FROM refresh')) { const tables = Object.entries(JSON.parse(f.tables)), left = tables.filter(([, t]) => t.source !== `repo:${id}`); if (left.length < tables.length) run("UPDATE refresh SET tables = ?, every = CASE WHEN ? THEN every ELSE 'never' END WHERE report = ?", JSON.stringify(Object.fromEntries(left)), left.length ? 1 : 0, f.report); }
+    for (const f of all('SELECT report, tables FROM refresh')) { const tables = Object.entries(JSON.parse(f.tables)), left = tables.filter(([, t]) => t.source !== `repo:${id}`); if (left.length < tables.length) { run("UPDATE refresh SET tables = ?, every = CASE WHEN ? THEN every ELSE 'never' END WHERE report = ?", JSON.stringify(Object.fromEntries(left)), left.length ? 1 : 0, f.report); run('DELETE FROM held WHERE report = ?', f.report); } }
+    run('DELETE FROM held WHERE report IN (SELECT report FROM project WHERE repo = ?)', id);
     run('DELETE FROM project WHERE repo = ?', id); run('DELETE FROM repo WHERE id = ?', id);
     await busy.get(id)?.catch(() => {});
     fs.rmSync(path.join(REPOS, z.uuid().parse(id)), { recursive: true, force: true, maxRetries: 3 });
@@ -238,8 +240,9 @@ const ACTIONS = {
   approve: [{ report: Id, commit: z.string().max(80) }, ({ report, commit }, user) => {
     const next = waiting(report);
     if (!next || next.row.held !== next.wanted || next.repo.commit_ !== commit) throw new UserError('There is a newer commit. Look at that one first.');
-    run('UPDATE project SET approved = ? WHERE report = ?', next.wanted, report);
-    refresh(report, user.email);
+    run('UPDATE project SET approved = ? WHERE report = ?', commit, report); // this commit only: the first rows of a new table come with it
+    log(user.email, `Approved commit ${commit.slice(0, 7)} for the report "${one('SELECT name FROM report WHERE id = ?', report).name}"`);
+    refreshAgain(report, user.email);
   }],
 };
 export async function act(user, { action, ...input }) {

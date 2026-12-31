@@ -1,9 +1,10 @@
 // Report storage on disk: data/reports/<id>/report.json + v1, v2, ... and in a version d<time> with the rows of the last refresh. Who may open a report is decided in library.mjs.
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { openReport } from '../engine/pool.mjs';
+import { openReport, ownEnv } from '../engine/pool.mjs';
 import { columnRef, loadAnswers } from './query.mjs';
 import { DATA } from './store.mjs';
 
@@ -51,6 +52,12 @@ export function saveCover(id, picture) {
   try { fs.writeFileSync(coverFile(info), picture, { flag: 'wx' }); return true; } catch { return false; }
 }
 
+// Slow answers are kept beside the rows. The name of their file says which engine gave them, so that an update never shows a number of the engine before.
+const ANSWERS = `answers-${crypto.createHash('sha256').update(['src/engine/engine.mjs', 'src/engine/repairs.mjs', 'node_modules/dax-sql/package.json', 'node_modules/@duckdb/node-api/package.json'].map(f => fs.readFileSync(path.join(/* turbopackIgnore: true */ process.cwd(), f), 'utf8').replaceAll('\r', '')).join()).digest('hex').slice(0, 8)}.jsonl`;
+const oldAnswers = folder => fs.existsSync(folder) ? fs.readdirSync(folder).filter(f => /^answers.*\.jsonl$/.test(f) && f !== ANSWERS) : [];
+const rowsOf = info => path.join(ROOT, info.id, info.live, info.data ?? '');
+export const withOldAnswers = () => listReports().filter(info => oldAnswers(rowsOf(info)).length).map(info => info.id);
+
 // Open reports stay in memory, one entry per version and refresh.
 const open = globalThis.__openpbiReports ??= new Map();
 export async function getReport(id) {
@@ -58,11 +65,12 @@ export async function getReport(id) {
   return info && load(info);
 }
 function load(info) {
-  const dir = path.join(ROOT, info.id, info.live), data = path.join(dir, info.data ?? '');
+  const dir = path.join(ROOT, info.id, info.live), data = rowsOf(info), answers = path.join(data, ANSWERS);
   if (!open.has(data)) {
     const loading = openReport(dir, data).then(async ({ definition, ...engine }) => {
       try { await renameChoices(engine, definition); } catch (e) { engine.close(); throw e; }
-      return { ...info, cover: () => fs.existsSync(coverFile(info)), engine, cache: loadAnswers(path.join(data, 'answers.jsonl')), answers: path.join(data, 'answers.jsonl'), ...definition };
+      for (const f of oldAnswers(data)) fs.rmSync(path.join(data, f), { force: true });
+      return { ...info, cover: () => fs.existsSync(coverFile(info)), engine, cache: loadAnswers(answers), answers, ...definition };
     });
     open.set(data, loading);
     loading.catch(() => open.delete(data));
@@ -103,7 +111,7 @@ export async function importReport(file, name, id, { needs = [], tell = () => {}
   fs.mkdirSync(home, { recursive: true });
   const live = nextVersion(home);
   try {
-    const work = promisify(execFile)(PYTHON, [path.join(/* turbopackIgnore: true */ process.cwd(), 'extractor', 'extract.py'), file, path.join(home, live)], { timeout: 120_000, windowsHide: true, maxBuffer: 1e7 });
+    const work = promisify(execFile)(PYTHON, [path.join(/* turbopackIgnore: true */ process.cwd(), 'extractor', 'extract.py'), file, path.join(home, live)], { env: ownEnv(), timeout: 120_000, windowsHide: true, maxBuffer: 1e7 });
     work.child.stdout.on('data', text => { const [, n, all] = /@(\d+) (\d+)\s*$/.exec(text) ?? []; if (n) tell({ text: `Reading table ${n} of ${all}`, percent: 90 * (n - 1) / all }); });
     await work;
   } catch (e) {

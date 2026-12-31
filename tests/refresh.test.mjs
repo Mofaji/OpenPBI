@@ -160,6 +160,41 @@ test('an unused VALUES() with several numbers does not stop a formula, a used on
   engine.close();
 });
 
+// Region <- Shop <- Sales, and Shop also over a second, inactive relationship.
+test('a table has a blank row when a key is missing, also over an inactive relationship and one table further up, as in Import mode', async () => {
+  const { openReport } = await import('../src/engine/engine.mjs'), join = (name, fromTable, fromColumn, toTable, toColumn, isActive = true) => ({ name, fromTable, fromColumn, toTable, toColumn, isActive });
+  const blank = async (name, sales) => {
+    const at = path.join(home, name);
+    fs.mkdirSync(at);
+    fs.writeFileSync(path.join(at, 'model.json'), JSON.stringify({ model: { culture: 'en-US', tables: [{ name: 'Region', columns: [column('Region', 'string')] }, { name: 'Shop', columns: [column('Shop', 'string'), column('Region', 'string')] }, { name: 'Sales', columns: [column('Shop', 'string'), column('From', 'string')] }], relationships: [join('a', 'Shop', 'Region', 'Region', 'Region'), join('b', 'Sales', 'Shop', 'Shop', 'Shop'), join('c', 'Sales', 'From', 'Shop', 'Shop', false)] } }));
+    const made = await DuckDBInstance.create(path.join(at, 'data.duckdb')), con = await made.connect();
+    for (const [table, rows] of [['Region', "('North')"], ['Shop', "('One', 'North')"], ['Sales', sales]]) await con.run(`CREATE TABLE "${table}" AS SELECT * FROM (VALUES ${rows}) t(${{ Region: '"Region"', Shop: '"Shop", "Region"', Sales: '"Shop", "From"' }[table]})`);
+    con.closeSync(); made.closeSync();
+    const engine = await openReport(at), { rows } = await engine.as({ unrestricted: true }).query('EVALUATE ROW("shops", COUNTROWS(VALUES(Shop[Shop])), "regions", COUNTROWS(VALUES(Region[Region])))');
+    // Our texts have no spaces at the end and one spelling, so no query has to see to that. If this fails, dax-sql reads a table in another way: see Lowerer in repairs.mjs.
+    const [{ sql }] = engine.as({ unrestricted: true }).compile('EVALUATE SUMMARIZECOLUMNS(Shop[Shop], "n", COUNTROWS(Sales))');
+    assert.ok(!/rtrim\(|GROUP BY CASE/.test(sql), sql);
+    engine.close();
+    return rows[0].map(Number);
+  };
+  assert.deepEqual(await blank('whole', "('One', 'One')"), [1, 1]);
+  assert.deepEqual(await blank('missing', "('One', 'One'), ('Two', 'One')"), [2, 2]);
+  assert.deepEqual(await blank('inactive', "('One', 'One'), ('One', 'Two')"), [2, 2]);
+});
+
+// VALUES() in a page would show two rows where Desktop has one.
+test('a calculated text has one spelling and no spaces at the end, and other capitals are no difference to Desktop', async () => {
+  const { compare, recalculate } = await import('../src/engine/recalc.mjs'), con = await (await DuckDBInstance.create(':memory:')).connect(), dax = 'IF([Units] > 1, "Large ", "LARGE")', step = { table: 'S', column: 'Size', dax, text: dax.toLowerCase(), columns: new Set(['units']) };
+  const bim = { model: { tables: [{ name: 'S', columns: [column('Units', 'int64'), column('Size', 'string')] }] } }, sources = { tables: { S: { calculated: false, columns: of('Units', ['Size', dax]) } } };
+  await con.run('CREATE SCHEMA old'); await con.run(`CREATE TABLE old."S" AS SELECT * FROM (VALUES (2::BIGINT, 'large'), (1::BIGINT, 'large')) t("Units", "Size")`);
+  assert.deepEqual(await compare(con, 'old', bim, sources, [step], () => {}), []);
+  assert.deepEqual((await con.runAndReadAll('SELECT "Size" FROM "S"')).getRowsJS(), [['Large'], ['Large']]);
+  await con.run('UPDATE old."S" SET "Size" = \'small\' WHERE "Units" = 1'); await con.run('DROP TABLE "S"');
+  assert.match((await compare(con, 'old', bim, sources, [step], () => {}))[0].message, /2 rows differ/);
+  assert.deepEqual(await recalculate(con, bim, sources, [step]), []);
+  con.closeSync();
+});
+
 test('dates count as day numbers in a calculation', async () => {
   const { openReport } = await import('../src/engine/engine.mjs'), engine = await openReport(dir), a = 'DATE(2026, 1, 1)', b = 'DATE(2026, 1, 11)';
   const ask = async dax => Number((await engine.as({ unrestricted: true }).query(`EVALUATE ROW("v", ${dax})`)).rows[0][0]);

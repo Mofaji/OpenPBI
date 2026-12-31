@@ -4,28 +4,28 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { NODE, ownEnv } from '../engine/pool.mjs';
 import { KINDS, suggest, typed } from '../engine/sources.mjs';
 import { build, hold, nextFolder, published, repoSources, tickRepos, waiting } from './github.mjs';
 import { reportRole, rolesInUse } from './library.mjs';
 import { mailReady, sendMail, siteUrl } from './mail.mjs';
 import { loadAnswers } from './query.mjs';
-import { adoptVersion, desktopRefresh, getReport, move, readInfo, ROOT, useData, UserError } from './reports.mjs';
-import { all, DATA, one, run, seal, unseal } from './store.mjs';
+import { adoptVersion, desktopRefresh, getReport, move, readInfo, ROOT, useData, UserError, withOldAnswers } from './reports.mjs';
+import { all, DATA, log, one, run, seal, unseal } from './store.mjs';
 
 const HERE = /* turbopackIgnore: true */ process.cwd(), LIMIT = 30 * 60e3;
 const script = name => path.join(/* turbopackIgnore: true */ HERE, 'scripts', name);
 
-// Slow answers are calculated once, after an import or a refresh.
-export const prepare = id => execFile(process.execPath, [script('warm.mjs'), id], { env: { ...process.env, OPENPBI_WORKERS: '1' }, windowsHide: true, timeout: 3600_000 }, e => {
+// Slow answers are calculated once, after an import, a refresh or an update of OpenPBI.
+export const prepare = id => new Promise(done => execFile(process.execPath, [script('warm.mjs'), id], { env: { ...ownEnv(), OPENPBI_WORKERS: '1' }, windowsHide: true, timeout: 3600_000 }, e => {
   if (e) console.error(`Preparing ${id} failed: ${e.code ?? e.signal}`);
-  getReport(id).then(report => loadAnswers(report.answers).forEach((answer, dax) => report.cache.set(dax, answer))).catch(() => {});
-});
+  getReport(id).then(report => loadAnswers(report.answers).forEach((answer, dax) => report.cache.set(dax, answer))).catch(() => {}).finally(done);
+}));
 
-// Runs the loader. It gets passwords through its input, not on the command line, and none of our own secrets.
+// Runs the loader. It gets passwords through its input, not on the command line.
 function load(job, tell = () => {}) {
   return new Promise(done => {
-    const { SESSION_SECRET, ADMIN_PASSWORD_HASH, ADMIN_EMAIL, ...env } = process.env;
-    const child = spawn(process.execPath, ['--no-warnings', script('refresh.mjs')], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [...NODE, script('refresh.mjs')], { env: ownEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let late = false, rest = '', answer = null, said = '';
     const timer = setTimeout(() => { late = true; child.kill(); }, job.test ? 60e3 : LIMIT);
     child.stdout.setEncoding('utf8').on('data', part => {
@@ -98,10 +98,21 @@ const history = (id, count = 10) => all('SELECT at, ms, by, problem, rows FROM r
 // Where the tables come from: in the version that waits for rows, or else in the live one.
 const sourcesFile = id => { const next = path.join(nextFolder(id), 'sources.json'), info = readInfo(id), w = waiting(id); return w && (w.row.held !== w.wanted || !info) && fs.existsSync(next) ? next : info && path.join(ROOT, id, info.live, 'sources.json'); };
 
+// Rows from GitHub that decide who sees what, and wait for an administrator.
+const waitingRows = id => all("SELECT name, hash, what FROM held WHERE report = ? AND name <> '' AND NOT approved ORDER BY name", id).map(({ what, ...h }) => ({ ...h, ...JSON.parse(what) }));
+function approveRows({ id, hashes }, user) {
+  const rows = waitingRows(id);
+  if (!hashes.every(hash => rows.some(r => r.hash === hash))) throw new UserError('These rows changed again. Load this page again and look at the new ones.');
+  for (const hash of hashes) run('UPDATE held SET approved = 1 WHERE report = ? AND hash = ?', id, hash);
+  run('UPDATE project SET live = NULL WHERE report = ?', id); // the saved data of Desktop in a commit is only read with a new version
+  log(user.email, `Approved the new rows of ${rows.filter(r => hashes.includes(r.hash)).map(r => r.name).join(', ')} in the report "${one('SELECT name FROM report WHERE id = ?', id).name}"`);
+  refreshAgain(id, user.email);
+}
+
 export function describe(id) {
   const file = sourcesFile(id), name = one('SELECT name FROM report WHERE id = ? AND deleted IS NULL', id)?.name;
   if (!file || !name) return null;
-  const saved = setup(id), base = { id, name, every: saved?.every ?? 'never', at: saved?.at ?? '06:00', history: history(id), run: state(id), next: file.startsWith(nextFolder(id)), first: !readInfo(id) };
+  const saved = setup(id), base = { id, name, every: saved?.every ?? 'never', at: saved?.at ?? '06:00', history: history(id), run: state(id), next: file.startsWith(nextFolder(id)), first: !readInfo(id), held: waitingRows(id) };
   if (!fs.existsSync(file)) return { ...base, old: true, tables: [] }; // imported before refresh was built
   const from = JSON.parse(fs.readFileSync(file, 'utf8')), names = Object.keys(from.tables);
   return { ...base, tables: names.filter(n => !from.tables[n].calculated && from.tables[n].columns.some(c => !c.expression)).map(n => {
@@ -124,7 +135,7 @@ export const idle = () => running.last;
 
 // Starts a refresh, or joins the one that is on its way. by: an email address, 'GitHub' for a new commit, or null for the schedule.
 // A report from GitHub with a new version gets that version first. One that failed or waits for approval does not keep the live version from getting new rows.
-const turn = (id, nobody) => { const next = waiting(id), { tried, held, approved } = next?.row ?? {}; return next && (!readInfo(id) || approved === next.wanted || tried !== next.wanted || (!nobody && held !== next.wanted)) ? next : null; };
+const turn = (id, nobody) => { const next = waiting(id), { tried, held, approved } = next?.row ?? {}; return next && (!readInfo(id) || approved === next.repo.commit_ || tried !== next.wanted || (!nobody && held !== next.wanted)) ? next : null; };
 export function refresh(id, by) {
   const saved = setup(id), nobody = !by || by === 'GitHub', next = turn(id, nobody);
   if (!next && !Object.keys(saved?.tables ?? {}).length) throw new UserError('An administrator has to set up the data refresh of this report first.');
@@ -136,11 +147,27 @@ export function refresh(id, by) {
     const failedBefore = !!one('SELECT problem FROM refreshed WHERE report = ? ORDER BY at DESC LIMIT 1', id)?.problem;
     run('INSERT INTO refreshed VALUES (?, ?, ?, ?, ?, ?)', id, Date.now(), result.ms ?? 0, by, result.problem ?? null, result.rows ? JSON.stringify(result.rows) : null);
     run('DELETE FROM refreshed WHERE report = ? AND at NOT IN (SELECT at FROM refreshed WHERE report = ? ORDER BY at DESC LIMIT 20)', id, id);
-    if (result.problem && nobody && !failedBefore && mailReady()) await sendMail(next?.repo.by_ ?? saved.by, `Data refresh failed: ${one('SELECT name FROM report WHERE id = ?', id)?.name}`, `${result.problem}\n\nThe report still shows the data from before.\n\n${siteUrl()}/settings/refresh/${id}`).catch(e => console.error('No email about a failed refresh:', e.message));
+    const news = keepHeld(id, result), mail = async (title, text) => mailReady() && sendMail(next?.repo.by_ ?? saved.by, `${title}: ${one('SELECT name FROM report WHERE id = ?', id)?.name}`, `${text}\n\n${siteUrl()}/settings/refresh/${id}`).catch(e => console.error('No email about a refresh:', e.message));
+    if (result.problem && nobody && !failedBefore) await mail('Data refresh failed', `${result.problem}\n\nThe report still shows the data from before.`);
+    if (news.length) await mail('Rows wait for your approval', `New rows from GitHub change who sees what in this report. Until you approve them, ${news.join(' and ')} ${news.length === 1 ? 'keeps' : 'keep'} the rows from before.`);
     return result;
   });
   return now.done;
 }
+// After an approval. A run that is on its way does not know of it yet.
+export function refreshAgain(id, by) {
+  const now = running.reports.get(id)?.done;
+  if (now) now.then(() => refresh(id, by)).catch(() => {}); else refresh(id, by);
+}
+// Notes which tables wait now -> the names of those with a change that nobody was told about yet. An approval counts until a refresh worked.
+function keepHeld(id, { held = [], rows, problem, whole }) {
+  const known = new Map(all('SELECT hash, approved FROM held WHERE report = ?', id).map(h => [h.hash, h.approved]));
+  if (!problem) for (const { name } of all("SELECT name FROM held WHERE report = ? AND name <> ''", id)) if (whole || Object.hasOwn(rows, name)) run('DELETE FROM held WHERE report = ? AND name = ?', id, name);
+  for (const { name, hash, ...what } of held) run('INSERT OR REPLACE INTO held VALUES (?, ?, ?, ?, ?)', id, name, hash, JSON.stringify(what), known.get(hash) ?? 0);
+  return held.filter(h => !known.has(h.hash)).map(h => h.name);
+}
+// What the loader needs to find such rows.
+const guard = (id, info) => ({ live: info && { folder: path.join(ROOT, id, info.live), data: path.join(ROOT, id, info.live, info.data ?? '') }, approved: all('SELECT hash FROM held WHERE report = ? AND approved', id).map(h => h.hash) });
 async function work(id, nobody, tell) {
   const started = Date.now(), info = readInfo(id), saved = setup(id), next = turn(id, nobody), end = result => ({ ms: Date.now() - started, ...result });
   if (next && one('SELECT 1 AS yes FROM report WHERE id = ? AND deleted IS NULL', id)) return end(await publishNext(id, next, saved, tell).catch(e => { if (!(e instanceof UserError)) throw e; return { problem: e.message }; }));
@@ -150,8 +177,8 @@ async function work(id, nobody, tell) {
   for (const f of fs.readdirSync(folder)) if (/^d\d+(\.part)?$/.test(f) && f !== info.data) drop(path.join(folder, f));
   tell({ text: 'Starting', percent: 0 });
   fs.mkdirSync(out);
-  const { rows, problems } = await load({ folder, out, tables: saved.tables, sources: sourcesOf(saved.tables) }, tell);
-  if (problems) { drop(out); return end({ problem: problems.join('\n') }); }
+  const { rows, problems, held } = await load({ folder, out, tables: saved.tables, sources: sourcesOf(saved.tables), ...guard(id, info) }, tell);
+  if (problems) { drop(out); return end({ problem: problems.join('\n'), held }); }
   move(out, path.join(folder, data));
   tell({ text: 'Opening the report', percent: 98 });
   try { await useData(id, info.live, data); } catch (e) {
@@ -160,7 +187,7 @@ async function work(id, nobody, tell) {
     return end({ problem: e instanceof UserError ? e.message : 'The report does not open with the new data. The reason is in the log of the server.' });
   }
   prepare(id);
-  return end({ rows });
+  return end({ rows, held });
 }
 
 const sourcesOf = tables => { const used = new Set(Object.values(tables).map(t => t.source)); return Object.fromEntries([...all('SELECT * FROM source').filter(s => used.has(s.id)).map(s => [s.id, open(s)]), ...repoSources().filter(s => used.has(s.id)).map(s => [s.id, s])]); };
@@ -189,18 +216,19 @@ async function publishNext(id, next, saved, tell) {
   const behind = (m, tables) => measuresBehind(m, [...m.roles.flatMap(r => r.tablePermissions.map(p => [p.filterExpression].flat().join('\n'))), ...tables.flatMap(([, t]) => [t.calculated ? t.expression : '', ...t.columns.map(c => c.expression)]), ...(m.functions ?? []).map(f => f.expression)]);
   const rules = from => { const m = read(from, 'model.json'), tables = loadedFrom(from); return JSON.stringify([(m.roles ?? []).map(r => JSON.stringify([r.name, r.tablePermissions.map(p => [p.name, squeeze([p.filterExpression].flat().join('\n'))]).sort()])).sort(),
     m.roles?.length ? [m.relationships.map(({ name, ...r }) => JSON.stringify(Object.entries(r).sort())).sort(), contents(tables), behind(m, tables), ...(m.functions?.length ? [m.functions.map(f => JSON.stringify([f.name, squeeze(f.expression)])).sort()] : [])] : []]); };
-  if (info && rules(folder) !== rules(path.join(ROOT, id, info.live))) waits.push('This commit changes the row-level security of the report, or a table, a calculated column or a measure behind them that could show hidden rows.');
+  if (info && rules(folder) !== rules(path.join(ROOT, id, info.live))) waits.push('This commit changes the row-level security of the report, or a table, a calculated column or a measure behind them that could show hidden rows. The first rows of a new table come with it.');
   const asks = Object.entries(chosen).filter(([name, t]) => !Object.hasOwn(saved?.tables ?? {}, name) && !t.source.startsWith('repo:'));
   if (asks.length) waits.push(['This commit brings a new query for a saved connection:', ...asks.map(([name, t]) => `${name}, from ${listSources().find(s => s.id === t.source)?.name}: ${t.sql}`)].join('\n'));
-  if (waits.length && next.row.approved !== next.wanted) {
-    hold(id, next.wanted);
-    return { problem: `${waits.join('\n')}\nIt waits until an administrator approves it under Settings, GitHub.` };
+  if (waits.length && next.row.approved !== next.repo.commit_) {
+    const why = waits.join('\n');
+    hold(id, next.wanted, why);
+    return { problem: `${why}\nIt waits until an administrator approves it under Settings, GitHub.` };
   }
   run('UPDATE project SET held = NULL, approved = NULL WHERE report = ?', id); // an approval counts for one attempt
   // Queries that were found are saved, so that an administrator can see and change them, and the next refresh uses them.
   if (Object.keys(chosen).length > Object.keys(saved?.tables ?? {}).length) saveSetup({ id, every: saved?.every ?? 'never', at: saved?.at ?? '06:00', tables: chosen }, { email: saved?.by ?? next.repo.by_ });
-  const { rows, problems, missing } = await load({ folder, out: folder, base, tables, sources: { ...sourcesOf(tables), typed: { name: 'the project', kind: 'typed', config: {} } } }, tell);
-  if (problems) return { problem: [...problems, ...(missing && lfs.length ? [`These files are stored with Git LFS, and GitHub left them out: ${lfs.slice(0, 5).join(', ')}. Turn on "Include Git LFS objects in archives" in the settings of the repository.`] : [])].join('\n') };
+  const { rows, problems, missing, held } = await load({ folder, out: folder, base, tables, sources: { ...sourcesOf(tables), typed: { name: 'the project', kind: 'typed', config: {} } }, ...guard(id, info) }, tell);
+  if (problems) return { held, problem: [...problems, ...(missing && lfs.length ? [`These files are stored with Git LFS, and GitHub left them out: ${lfs.slice(0, 5).join(', ')}. Turn on "Include Git LFS objects in archives" in the settings of the repository.`] : [])].join('\n') };
   const queried = Object.keys(chosen).length > 0, committed = !queried && next.project.saved && desktopRefresh(path.join(folder, 'saved'));
   fs.rmSync(path.join(folder, 'saved'), { recursive: true, force: true, maxRetries: 3 });
   tell({ text: 'Opening the report', percent: 98 });
@@ -208,7 +236,7 @@ async function publishNext(id, next, saved, tell) {
   await adoptVersion(folder, { id, name, ...(queried ? { refreshed: new Date().toISOString() } : committed || (info?.refreshed && { refreshed: info.refreshed })) }, rolesInUse(id));
   published(id, next.wanted, next.repo.commit_);
   prepare(id);
-  return { rows };
+  return { rows, held, whole: true };
 }
 
 // ---- schedule ----
@@ -226,6 +254,8 @@ export function tick(now = new Date()) {
   for (const f of all('SELECT f.* FROM refresh f JOIN report r ON r.id = f.report WHERE r.deleted IS NULL')) if (!running.reports.has(f.report) && due(f, one('SELECT max(at) AS at FROM refreshed WHERE report = ?', f.report)?.at, now)) try { refresh(f.report, null); } catch { /* nothing set up */ }
 }
 export function startSchedule() {
+  const old = withOldAnswers();
+  (async () => { for (const id of old) await prepare(id); })(); // one after the other
   clearInterval(globalThis.__openpbiSchedule);
   globalThis.__openpbiSchedule = setInterval(() => { try { tick(); tickRepos(); } catch (e) { console.error('Schedule:', e); } }, 60e3);
   globalThis.__openpbiSchedule.unref();
@@ -237,6 +267,7 @@ const ACTIONS = {
   saveSource: [Source, admin, saveSource],
   removeSource: [One, admin, removeSource],
   saveSetup: [Setup, (user, input) => user.admin && editor(user, input), saveSetup],
+  approveRows: [z.object({ id: Id, hashes: z.array(z.string().max(64)).min(1).max(300) }), (user, input) => user.admin && editor(user, input), approveRows],
   refresh: [One, editor, ({ id }, user) => { refresh(id, user.email); }],
   state: [One, editor, ({ id }) => {
     const now = state(id), [last] = history(id, 1);

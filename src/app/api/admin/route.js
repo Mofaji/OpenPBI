@@ -3,7 +3,7 @@ import { sendMail } from '../../../server/mail.mjs';
 import { UserError } from '../../../server/reports.mjs';
 import { jsonOf } from '../../../server/body.mjs';
 import { guarded } from '../../../server/session.js';
-import { one, run, saveSetting, seal, setting } from '../../../server/store.mjs';
+import { log, one, run, saveSetting, seal, setting } from '../../../server/store.mjs';
 
 const Id = z.string().max(80), text = max => z.string().trim().max(max);
 const Body = z.discriminatedUnion('action', [
@@ -21,10 +21,10 @@ const others = (user, id) => {
   return one('SELECT email FROM user WHERE id = ?', id) ?? (() => { throw new UserError('This account no longer exists.'); })();
 };
 const work = {
-  role: (user, { id, role }) => { others(user, id); run('UPDATE user SET role = ? WHERE id = ?', role, id); },
-  block: (user, { id, blocked }) => { others(user, id); run('UPDATE user SET blocked = ? WHERE id = ?', Number(blocked), id); if (blocked) run('DELETE FROM session WHERE userId = ?', id); },
-  remove: (user, { id }) => { const { email } = others(user, id); run('DELETE FROM user WHERE id = ?', id); run('DELETE FROM access WHERE email = ?', email); run('DELETE FROM member WHERE email = ?', email); run('DELETE FROM opened WHERE email = ?', email); },
-  signUp: (_, { rule }) => { saveSetting('signUp', rule); },
+  role: (user, { id, role }) => { const { email } = others(user, id); run('UPDATE user SET role = ? WHERE id = ?', role, id); log(user.email, `Made ${email} ${role === 'admin' ? 'an administrator' : 'a member'}`); },
+  block: (user, { id, blocked }) => { const { email } = others(user, id); log(user.email, `Switched the account of ${email} ${blocked ? 'off' : 'on'}`); run('UPDATE user SET blocked = ? WHERE id = ?', Number(blocked), id); if (blocked) run('DELETE FROM session WHERE userId = ?', id); },
+  remove: (user, { id }) => { const { email } = others(user, id); run('DELETE FROM user WHERE id = ?', id); run('DELETE FROM access WHERE email = ?', email); run('DELETE FROM member WHERE email = ?', email); run('DELETE FROM opened WHERE email = ?', email); log(user.email, `Removed the account of ${email}`); },
+  signUp: (user, { rule }) => { saveSetting('signUp', rule); log(user.email, `Set sign-up to ${rule === 'anyone' ? 'anyone' : 'invited people only'}`); },
   // A server that does not work is not saved, or nobody could sign up any more.
   smtp: async (user, { action, password, ...rest }) => {
     if (rest.host && !z.email().safeParse(rest.from.replace(/^.*<(.+)>$/, '$1')).success) throw new UserError('Enter the address the emails come from.');

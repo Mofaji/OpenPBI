@@ -1,12 +1,14 @@
 // Calculated tables and columns. Desktop stores their values in the file; after new rows are loaded they have to be calculated again.
 import { createCompiler } from 'dax-sql';
 import { tmslToModel } from 'dax-sql/formats/tmsl.js';
-import { adapt, macros, MARK, MULTIPLE, quote, withFunctions } from './engine.mjs';
+import { adapt, IMPORTED, macros, MARK, MULTIPLE, quote, withFunctions } from './engine.mjs';
 
 const SQL = { string: 'VARCHAR', int64: 'BIGINT', double: 'DOUBLE', dateTime: 'TIMESTAMP', decimal: 'DECIMAL(19,4)', boolean: 'BOOLEAN' };
 export const sqlType = column => SQL[column.dataType];
 // The text files of a project leave out the type of a calculated column. Then the compiler says what it is.
 const KIND = { string: 'string', int: 'int64', double: 'double', datetime: 'dateTime', date: 'dateTime', decimal: 'decimal', bool: 'boolean' };
+// Power BI sees "ab" and "AB" as one value and keeps the spelling that comes first.
+export const oneSpelling = (con, table, column) => con.run(`UPDATE ${quote(table)} SET ${quote(column)} = first.spelling FROM (SELECT lower(${quote(column)}) AS word, arg_min(${quote(column)}, rowid) AS spelling FROM ${quote(table)} GROUP BY 1 HAVING count(DISTINCT ${quote(column)}) > 1) AS first WHERE lower(${quote(column)}) = first.word`);
 export const label = ({ table, column }) => column ? `${table}[${column}]` : table;
 // DuckDB may calculate LOG10(0) although an IF around it leaves it out, so that gives a blank instead of an error.
 // ponytail: without an IF around it Desktop would report the error, and here the blank stays.
@@ -60,6 +62,35 @@ export function plan(bim, sources, loaded, before) {
   return steps;
 }
 
+// The columns that decide which rows of other tables a role shows: Map of table -> Set of columns. The SQL that counts each table in each role says which they are.
+// A row of the counted table itself does not count: a sale says itself in which region it was. What is calculated stands for all that its formula reads.
+// When a formula cannot be compiled, every column counts.
+export function deciding(bim, sources) {
+  const model = tmslToModel(bim), full = withFunctions(bim), items = new Map(formulas(bim, sources).map(i => [label(i), i])), read = new Map(), found = new Map(), ref = table => `'${table.replaceAll("'", "''")}'`;
+  const reads = (dax, more) => {
+    const used = new Set(), { sql } = createCompiler(model, { tableSource: t => { used.add(t.name); return quote(t.name); }, columnNames: 'dax', user: 'nobody@example.com', ...more }).compileAll(full(`EVALUATE ${dax}`))[0];
+    const scans = [...sql.matchAll(/FROM ("(?:[^"]|"")*") AS (t\d+)/g)], columns = [...sql.matchAll(/\b(t\d+)\.("(?:[^"]|"")*")/g)];
+    return bim.model.tables.filter(t => used.has(t.name)).flatMap(t => {
+      const as = scans.filter(s => s[1] === quote(t.name)).map(s => s[2]), some = t.columns.filter(c => columns.some(x => as.includes(x[1]) && x[2] === quote(c.name)));
+      return (some.length ? some : t.columns).map(c => [t.name, c.name]);
+    });
+  };
+  const behind = i => read.get(i) ?? read.set(i, reads(i.column ? `SELECTCOLUMNS(${ref(i.table)}, "v", ${i.dax}\n)` : i.dax)).get(i);
+  try {
+    for (const { name: role } of bim.model.roles ?? []) for (const { name: counted } of bim.model.tables.filter(t => t.columns.length)) {
+      const todo = reads(`ROW("n", COUNTROWS(${ref(counted)}))`, { roles: [role] }), seen = new Set();
+      for (const [table, column] of todo) { // grows on the way
+        const name = label({ table, column }), item = items.get(name) ?? (table !== counted && items.get(table));
+        if (seen.has(name)) continue;
+        seen.add(name);
+        if (item) todo.push(...behind(item));
+        else if (table !== counted) found.set(table, (found.get(table) ?? new Set()).add(column));
+      }
+    }
+    return found;
+  } catch { return new Map(bim.model.tables.map(t => [t.name, new Set(t.columns.map(c => c.name))])); }
+}
+
 // con: a connection to the new data. Every table and column that is not in `steps` is there already.
 // ponytail: each step writes its whole table, which costs seconds per million rows. Write several columns at once when tables get larger.
 // limit: seconds one step may take. The first step that takes longer ends the run.
@@ -81,7 +112,7 @@ export async function recalculate(con, bim, sources, steps, tell = () => {}, lim
     let late = false;
     const timer = limit && setTimeout(() => { late = true; con.interrupt(); }, limit * 1000);
     try {
-      const model = tmslToModel(waiting), options = { tableSource: x => quote(x.name), columnNames: 'dax' };
+      const model = tmslToModel(waiting);
       // The formula runs over the rows of its table and not as a column of it, because it may read the table it is in.
       // For the same reason everything else that waits is left out, except what it names.
       const itself = (t, c) => t === step.table && c === step.column, hidden = new Set(waiting.model.tables.flatMap(t => t.columns.filter(c => itself(t.name, c.name) || (c.type === 'calculated' && !t.partitions && !step.columns.has(low(c.name)) && !keys.has(label({ table: t.name, column: c.name })))).map(c => label({ table: t.name, column: c.name }))));
@@ -90,14 +121,13 @@ export async function recalculate(con, bim, sources, steps, tell = () => {}, lim
       const there = new Set(model.tables.flatMap(x => x.columns.map(c => label({ table: x.name, column: c.name }))));
       model.relationships = (model.relationships ?? []).filter(r => there.has(label(r.from)) && there.has(label(r.to)));
       if (!checked) {
-        const check = createCompiler(model, options).factsCheck();
+        const check = createCompiler(model, IMPORTED).factsCheck();
         facts = check.sql ? check.read((await con.runAndReadAll(check.sql)).getRowsJS()[0]) : undefined;
       }
       checked = !keys.has(label(step));
-      for (const r of model.relationships ?? []) r.assumeIntegrity = facts?.orphans[`${r.name}|${r.from.table}|${r.from.column}`] === false;
       // The other waiting columns of the table are left out of the answer. They would only make the SQL longer.
       const keep = t.columns.filter(c => step.column ? c.type !== 'calculated' || c.name === step.column : !from.get(c.name).expression);
-      const self = `'${step.table.replaceAll("'", "''")}'`, [{ sql, columns }] = createCompiler(model, { ...options, ...(facts && { facts }) })
+      const self = `'${step.table.replaceAll("'", "''")}'`, [{ sql, columns }] = createCompiler(model, { ...IMPORTED, ...(facts && { facts }) })
         .compileAll(full(step.column ? `EVALUATE SELECTCOLUMNS(${self}, ${keep.map((c, i) => `"c${i}", ${c.name === step.column ? `(${step.dax}\n)` : `${self}[${c.name.replaceAll(']', ']]')}]`}`).join(', ')})` : `EVALUATE ${step.dax}`));
       if (sql.length > 3e6) throw new Error('the formula is too large');
       // A calculated table names its columns itself, and the file says which of them is which.
@@ -111,9 +141,10 @@ export async function recalculate(con, bim, sources, steps, tell = () => {}, lim
         c.dataType = KIND[columns[at[i]].type] ?? 'string'; // BLANK() alone has no type
         bim.model.tables.find(x => x.name === step.table).columns.find(x => x.name === c.name).dataType = c.dataType;
       }
-      await con.run(`CREATE OR REPLACE TABLE "openpbi next" AS SELECT ${keep.map((c, i) => `CAST(c${at[i]} AS ${sqlType(c)}) AS ${quote(c.name)}`).join(', ')} FROM (${lazy(adapt(sql))}) AS x(${columns.map((_, i) => 'c' + i).join(', ')})`);
+      await con.run(`CREATE OR REPLACE TABLE "openpbi next" AS SELECT ${keep.map((c, i) => `${c.dataType === 'string' ? `rtrim(CAST(c${at[i]} AS VARCHAR), ' ')` : `CAST(c${at[i]} AS ${sqlType(c)})`} AS ${quote(c.name)}`).join(', ')} FROM (${lazy(adapt(sql))}) AS x(${columns.map((_, i) => 'c' + i).join(', ')})`);
       const texts = keep.filter(c => c.dataType === 'string' && (!step.column || c.name === step.column));
       if (texts.length && (await con.runAndReadAll(`SELECT count(*) FROM "openpbi next" WHERE ${texts.map(c => `contains(${quote(c.name)}, '${MARK}')`).join(' OR ')}`)).getRowsJS()[0][0]) throw new Error(MULTIPLE);
+      for (const c of texts) await oneSpelling(con, 'openpbi next', c.name);
       await con.run(`DROP TABLE IF EXISTS ${quote(step.table)}`);
       await con.run(`ALTER TABLE "openpbi next" RENAME TO ${quote(step.table)}`);
       if (!step.column) delete t.partitions;
@@ -147,7 +178,7 @@ export async function compare(con, old, bim, sources, steps, tell, limit = 120) 
   const failed = new Set(wrong.map(w => w.what));
   for (const s of steps) if (!failed.has(label(s)) && !failed.has(s.table)) {
     const columns = bim.model.tables.find(t => t.name === s.table).columns, plain = columns.filter(c => !sources.tables[s.table].columns.find(x => x.name === c.name).expression);
-    const seen = c => c.dataType === 'double' ? `CASE WHEN abs(${quote(c.name)}) < 1e-12 THEN '0' ELSE printf('%.9e', ${quote(c.name)}) END` : quote(c.name), row = `hash(${plain.map(seen).join(', ')})`;
+    const seen = c => c.dataType === 'double' ? `CASE WHEN abs(${quote(c.name)}) < 1e-12 THEN '0' ELSE printf('%.9e', ${quote(c.name)}) END` : c.dataType === 'string' ? `lower(${quote(c.name)})` : quote(c.name), row = `hash(${plain.map(seen).join(', ')})`;
     const pick = `SELECT ${row}${s.column ? `, ${seen(columns.find(c => c.name === s.column))}` : ''} FROM`;
     const [[n]] = (await con.runAndReadAll(`SELECT (SELECT count(*) FROM (${pick} ${quote(s.table)} EXCEPT ALL ${pick} ${old}.${quote(s.table)})) + (SELECT count(*) FROM (${pick} ${old}.${quote(s.table)} EXCEPT ALL ${pick} ${quote(s.table)}))`)).getRowsJS();
     if (Number(n)) wrong.push({ what: label(s), message: `${n} rows differ from Desktop` });

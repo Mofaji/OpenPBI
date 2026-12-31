@@ -8,7 +8,7 @@ import { getIP } from '@better-auth/core/utils/ip';
 import { emailOTP } from 'better-auth/plugins/email-otp';
 import { count, forget, over } from './limits.mjs';
 import { sendMail, siteUrl } from './mail.mjs';
-import { brand, db, one, run, saveSetting, setting, signUpRule } from './store.mjs';
+import { brand, db, log, one, run, saveSetting, setting, signUpRule } from './store.mjs';
 
 const scrypt = promisify(crypto.scrypt), COST = { N: 2 ** 17, r: 8, p: 1, maxmem: 2 ** 28 };
 
@@ -124,6 +124,7 @@ async function start() {
     else run("UPDATE user SET role = 'admin', blocked = 0, emailVerified = 1 WHERE id = ?", id);
     if (!known || !run("UPDATE account SET password = ? WHERE userId = ? AND providerId = 'credential'", hash, id)) await adapter.createAccount({ userId: id, providerId: 'credential', accountId: id, password: hash });
     saveSetting('adminHash', hash);
+    log('npm run admin:create', `Made ${email} an administrator`);
   }
   return auth;
 }

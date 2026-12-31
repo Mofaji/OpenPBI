@@ -7,7 +7,7 @@ import { DuckDBInstance } from '@duckdb/node-api';
 const rls = process.argv[2] === 'rls', [id, title] = rls ? ['sales-by-region', 'Sales by region'] : ['all-native-visuals', 'All native visuals'];
 const home = path.join(process.env.OPENPBI_DATA ?? 'data', 'reports', id), root = path.join(home, 'v1'), pagesDir = path.join(root, 'report', 'definition', 'pages');
 fs.mkdirSync(pagesDir, { recursive: true });
-for (const f of ['data.duckdb', 'data.duckdb.wal', 'answers.jsonl']) fs.rmSync(path.join(root, f), { force: true });
+for (const f of fs.readdirSync(root)) if (/^(data\.duckdb|answers)/.test(f)) fs.rmSync(path.join(root, f));
 const json = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value, null, 1)); };
 
 // Data: the same numbers every time.

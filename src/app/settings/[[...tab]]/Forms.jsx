@@ -53,7 +53,7 @@ export function People({ list, me }) {
 
 export function SignUp({ rule }) {
   const [run, busy, says] = useWork();
-  return <fieldset className="choice" disabled={busy}><legend>Who can make an account</legend>{[['anyone', 'Anyone', 'They see nothing until something is shared with them.'], ['invited', 'Only invited people', 'Addresses that a report or workspace was shared with.']].map(([id, title, text]) => <label key={id}><input type="radio" name="rule" defaultChecked={rule === id} onChange={() => run(() => admin('signUp', { rule: id }))} /><span><b>{title}</b>{text}</span></label>)}{says}</fieldset>;
+  return <fieldset className="choice" disabled={busy}><legend>Who can make an account</legend>{[['invited', 'Only invited people', 'Addresses that a report or workspace was shared with.'], ['anyone', 'Anyone', 'They see nothing until something is shared with them.']].map(([id, title, text]) => <label key={id}><input type="radio" name="rule" defaultChecked={rule === id} onChange={() => run(() => admin('signUp', { rule: id }))} /><span><b>{title}</b>{text}</span></label>)}{says}</fieldset>;
 }
 
 export function Appearance({ name, own, logo }) {

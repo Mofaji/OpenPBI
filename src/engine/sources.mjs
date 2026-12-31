@@ -1,9 +1,9 @@
-// Where tables can be loaded from, and what the Power Query text of a file tells about it. DuckDB's own extensions do the reading.
+// Where tables can be loaded from, and what the Power Query text of a file tells about it. Extensions of DuckDB do the reading. The one for SQL Server is made by other people.
 import { inflateRawSync } from 'node:zlib';
 
 export const KINDS = {
   postgres: { name: 'PostgreSQL', hint: 'Also Supabase, Neon and Amazon RDS.', port: 5432, call: 'postgres_query', quote: s => `"${s.replaceAll('"', '""')}"` },
-  mssql: { name: 'SQL Server', hint: 'Also Azure SQL. Leave the user name empty to sign in with the Windows account that runs OpenPBI.', port: 1433, unchecked: true, call: 'mssql_scan', quote: s => `[${s.replaceAll(']', ']]')}]` },
+  mssql: { name: 'SQL Server', hint: 'Also Azure SQL. Leave the user name empty to sign in with the Windows account that runs OpenPBI. The connector is open-source code of other people, which the makers of DuckDB do not check. This server downloads it the first time you use it.', port: 1433, unchecked: true, call: 'mssql_scan', quote: s => `[${s.replaceAll(']', ']]')}]` },
   mysql: { name: 'MySQL', hint: 'Also MariaDB.', port: 3306, call: 'mysql_query', quote: s => '`' + s.replaceAll('`', '``') + '`' },
   files: { name: 'CSV, Excel or Parquet files', hint: 'A folder on the computer that runs OpenPBI, or a web address that starts with https://.', quote: s => `"${s.replaceAll('"', '""')}"` },
 };

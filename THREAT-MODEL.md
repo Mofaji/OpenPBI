@@ -15,10 +15,10 @@ Not shipped to users as a service: `tests/`, `scripts/check-*.mjs`, `scripts/dem
 ## Principals
 
 - P1 Visitor: anyone who can reach the address, without an account. Controls: sign-in, sign-up and code requests, and their headers. Trusted for: nothing.
-- P2 Member: a confirmed account. By default anyone can make one. Controls: every request body to the API, their own name. Trusted for: nothing until something is shared with them.
+- P2 Member: a confirmed account. By default only people whom something was shared with can make one. An administrator can let anyone do it. Controls: every request body to the API, their own name. Trusted for: nothing until something is shared with them.
 - P3 Viewer: a member with the viewer role on a report or workspace. Controls: page and visual names, filter values, data points and the picture of a report. Trusted for: reading the report, limited to the rows of their row-level security roles.
 - P4 Editor: a member with the editor role. Controls: uploaded files, report names, sharing, who is in which role. Trusted for: all rows of the reports they edit. Not trusted for: other workspaces, administration, or other people's sessions.
-- P5 Pusher: anyone who can push to a connected GitHub branch. Needs no OpenPBI account. Controls: report design, DAX, Power Query text, data files. Trusted for: what the report shows. Not trusted for: who sees which rows.
+- P5 Pusher: anyone who can push to a connected GitHub branch. Needs no OpenPBI account. Controls: report design, DAX, Power Query text, data files. Trusted for: what the report shows. Not trusted for: who sees which rows, also not through the rows of a list of email addresses.
 - P6 Data author: someone who can write rows in a source database or file. Controls: cell values that people see. Trusted for: nothing else `(assumed)`.
 - P7 Administrator: controls accounts, connections, queries, the email server, repositories and the sign-up rule. Trusted for: everything inside the website.
 - P8 Operator: controls the server, the volume, the environment and the certificate. Trusted for: everything.
@@ -46,7 +46,7 @@ Not shipped to users as a service: `tests/`, `scripts/check-*.mjs`, `scripts/dem
 ## Not wanted
 
 - N1 The certificate of a SQL Server is not checked.
-  Reason: the DuckDB extension cannot do it, and the form says so. Source: `SECURITY.md`.
+  Reason: the extension for this version of DuckDB cannot do it, and the form says so. Source: `SECURITY.md`.
 - N2 Reading the data volume or a backup reveals reports, accounts and saved passwords.
   Reason: the operator is trusted and has to protect both. Source: `SECURITY.md`.
 - N3 Attacks that need port 3000 to be reachable from other computers.
@@ -77,7 +77,7 @@ Not shipped to users as a service: `tests/`, `scripts/check-*.mjs`, `scripts/dem
 - invariants:
   - I1 Only the listed paths of the sign-in library can be reached. Enforced: `src/server/auth.mjs` `OPEN_PATHS`.
   - I2 A session counts only for a confirmed address and an account that is not switched off, and is read from the database on each request. Enforced: `src/server/session.js` `session`.
-  - I3 Under the rule "invited", an account is made only for an address that something was shared with. Enforced: `src/server/auth.mjs` `databaseHooks.user.create`.
+  - I3 Under the rule "invited", which is the default, an account is made only for an address that something was shared with. An address without an invitation gets the same answer, so nobody learns who was invited. Enforced: `src/server/auth.mjs` `databaseHooks.user.create`; `src/server/store.mjs` `signUpRule`.
   - I4 A code confirms an account only together with the password typed at its sign-up. Enforced: `src/server/auth.mjs` `hooks.before`, `pending`.
   - I5 Failed sign-ins and code requests are limited for each address and each client. A stranger's failed attempts do not close sign-in for a browser that signed in before. Enforced: `src/server/auth.mjs` `stop`, `note`, `deviceOf`, `rateLimit`; `src/server/limits.mjs`.
 - sinks: session creation, password change, email sending
@@ -92,6 +92,7 @@ Not shipped to users as a service: `tests/`, `scripts/check-*.mjs`, `scripts/dem
   - I8 Administrator pages and routes refuse everybody else. Enforced: `src/server/session.js` `guarded`, `src/app/settings/[[...tab]]/page.jsx` `Settings`.
   - I9 SQL statements get values only as parameters. Enforced: `src/server/store.mjs` `run`, `one`, `all`.
   - I10 Saved passwords and tokens are encrypted and never sent to the browser. Enforced: `src/server/store.mjs` `seal`; `src/server/refresh.mjs` `listSources`; `src/server/github.mjs` `listRepos`.
+  - I53 Who shared something, changed a role or an account, or approved a change from GitHub is written to a log. Only administrators see it, and no action of the website changes an entry. It ends after a year. Enforced: `src/server/store.mjs` `log`.
   - I38 A person who is not an administrator sends at most 50 emails a day. Enforced: `src/server/library.mjs` `share`.
 - sinks: access rows, role membership, settings, email to a chosen address
 
@@ -109,7 +110,7 @@ Not shipped to users as a service: `tests/`, `scripts/check-*.mjs`, `scripts/dem
   - I17 A calculation is stopped after its time limit, outside the website process. Enforced: `src/engine/pool.mjs` `give`.
   - I39 One person never gets all calculation processes, and questions nobody waits for are dropped. Enforced: `src/engine/pool.mjs` `next`, `run`; `src/server/query.mjs` `ask`.
   - I42 A role filter that finds several values where it needs one gives that person an error and no rows, as Power BI does. Enforced: `src/engine/engine.mjs` `sound`.
-- sinks: DuckDB, the answer cache in memory and in `answers.jsonl`, worker processes
+- sinks: DuckDB, the answer cache in memory and in `answers-*.jsonl`, worker processes
 
 ### S4 Viewer in the browser
 - paths: `src/visuals/**`, `src/app/r/**`, `src/app/api/reports/[id]/resources/**`, `src/app/api/reports/[id]/cover/**`, `next.config.mjs`
@@ -133,7 +134,7 @@ Not shipped to users as a service: `tests/`, `scripts/check-*.mjs`, `scripts/dem
 - invariants:
   - I23 Only an editor of the workspace can publish into it. Enforced: `src/app/api/reports/route.js` `POST`; `src/server/library.mjs` `place`.
   - I24 A file name from an upload or an archive cannot leave its folder. Enforced: `src/app/api/reports/route.js` `saveProject`; `extractor/extract.py` `unpack_report`, `find_project`; `src/server/definition.mjs` `loadResources`.
-  - I25 The file is read in a separate process with a time limit, and unpacked size and number of files are limited. Enforced: `src/server/reports.mjs` `importReport`; `extractor/extract.py` `unpack_report`.
+  - I25 The file is read in a separate process with a time limit and without the secrets of the website, and unpacked size and number of files are limited. Enforced: `src/server/reports.mjs` `importReport`; `src/engine/pool.mjs` `ownEnv`; `extractor/extract.py` `unpack_report`.
   - I26 A security setting of the model that OpenPBI does not know stops the import. Enforced: `extractor/extract.py` `build`; `src/engine/tmdl.mjs` `convert`.
   - I44 The words of a role, its filters and relationships are read in any case, as Power BI does, so none is passed over. Enforced: `src/engine/tmdl.mjs` `spelled`; `extractor/extract.py` `check_saved_data`.
   - I45 The design of a report is read outside the website process, with a time limit, and a design or a model over 20 MB is refused. Enforced: `scripts/engine.mjs` `design`; `scripts/project.mjs`; `extractor/extract.py` `MAX_MODEL`.
@@ -148,12 +149,16 @@ Not shipped to users as a service: `tests/`, `scripts/check-*.mjs`, `scripts/dem
   - I28 On the website, only an administrator adds a connection, a query, a schedule or a repository. Enforced: `src/server/refresh.mjs` `ACTIONS`; `src/app/api/github/route.js`.
   - I29 A commit that changes a role waits for an administrator. In a model with roles, so does a change of a relationship, a table, a calculated column, or a measure they use. Enforced: `src/server/refresh.mjs` `publishNext`, `measuresBehind`.
   - I37 A new query for a saved connection that comes from a commit waits for an administrator. Enforced: `src/server/refresh.mjs` `publishNext`.
+  - I54 Rows from a commit wait for an administrator when they changed in a column that decides who sees which rows: one that the filter of a role reads, or one on its way to the other tables. Until then that table keeps the rows from before. When OpenPBI cannot tell which columns decide, all of them count. Enforced: `src/engine/recalc.mjs` `deciding`; `scripts/refresh.mjs`, part 3; `src/server/refresh.mjs` `waitingRows`, `approveRows`.
   - I46 Reading the Power Query text of a commit or an upload takes a limited amount of work, also when the text is made to take for ever. Enforced: `src/engine/sources.mjs` `LONG`, `known`, `typed`.
   - I30 Links and unsafe names in an archive are left out, and sizes are limited. Enforced: `src/server/github.mjs` `unpack`, `safe`.
   - I31 A file query reads only its one folder, and the folder of OpenPBI is refused. Enforced: `scripts/refresh.mjs` `lockTo`; `src/server/refresh.mjs` `checkFolder`.
   - I32 A saved password goes only to the server and user it was entered for. Enforced: `src/server/refresh.mjs` `saveSource`; `src/app/api/admin/route.js` `smtp`.
-  - I33 The loader gets no secret of the website, and passwords are removed from its messages. Enforced: `src/server/refresh.mjs` `load`; `scripts/refresh.mjs` `clean`.
+  - I33 No process that the website starts gets its secrets, and passwords are removed from the messages of the loader. Enforced: `src/engine/pool.mjs` `ownEnv`; `scripts/refresh.mjs` `clean`.
 - sinks: queries on connected databases, file reads, outgoing requests, new report versions
+- known limits:
+  - These processes run as the same operating system user as the website. Code that takes over one of them can read the files of the volume (N2), although it does not find the secrets in its environment.
+  - The connector for SQL Server is code of other people. DuckDB's makers do not check it, and it is downloaded at the first use.
 
 ### S7 Build and hosting
 - paths: `Dockerfile`, `docker-compose.yml`, `nginx.conf`, `.github/workflows/**`, `.dockerignore`, `package.json`, `package-lock.json`

@@ -13,8 +13,13 @@ const pool = globalThis.__openpbiPool ??= (() => {
   return made;
 })();
 
+// What a process of our own gets of the environment: everything but the secrets of the website. Most of them read files that somebody else made.
+export function ownEnv() { const { SESSION_SECRET, ADMIN_PASSWORD_HASH, ADMIN_EMAIL, ...env } = process.env; return env; }
+// How a process that turns formulas into SQL starts. A formula that draws a picture can be one text of several hundred parts, and Node's own limit of 1 MB for the stack is too small to read that. Windows and Linux give 8 MB.
+export const NODE = ['--no-warnings', '--stack-size=4000'];
+
 function start() {
-  const child = fork(path.join(/* turbopackIgnore: true */ process.cwd(), 'scripts', 'engine.mjs'), [], { execArgv: ['--no-warnings'], serialization: 'advanced', windowsHide: true });
+  const child = fork(path.join(/* turbopackIgnore: true */ process.cwd(), 'scripts', 'engine.mjs'), [], { env: ownEnv(), execArgv: NODE, serialization: 'advanced', windowsHide: true });
   const worker = { child, job: null, open: new Set() };
   child.on('message', ({ error, code, result }) => {
     const { job } = worker;

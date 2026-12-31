@@ -1,8 +1,10 @@
 // A pretend GitHub with a small shop: commits with a PBIP project and data files -> versions and rows. No network needed.
 import assert from 'node:assert/strict';
+import { ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
@@ -30,7 +32,11 @@ const server = http.createServer((request, answer) => {
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
 Object.assign(process.env, { OPENPBI_DATA: path.join(home, 'data'), SESSION_SECRET: 'test secret that is long enough for it', GITHUB_API: `http://127.0.0.1:${server.address().port}` });
 
-const { act, inRepo, listRepos, sync } = await import('../src/server/github.mjs'), { act: actRefresh, describe, idle, measuresBehind } = await import('../src/server/refresh.mjs'), { getReport, readInfo } = await import('../src/server/reports.mjs'), { one, run } = await import('../src/server/store.mjs');
+// Every process that the website starts here: [its script, whether it gets the secret of the website]
+const started = [], { spawn } = ChildProcess.prototype;
+ChildProcess.prototype.spawn = function (options) { started.push([path.basename(options.args.find(a => /\.(mjs|py)$/.test(a))), options.envPairs.some(p => p.includes(process.env.SESSION_SECRET))]); return spawn.call(this, options); };
+
+const { deciding } = await import('../src/engine/recalc.mjs'), { act, inRepo, listRepos, sync } = await import('../src/server/github.mjs'), { act: actRefresh, describe, idle, measuresBehind } = await import('../src/server/refresh.mjs'), { getReport, importReport, readInfo } = await import('../src/server/reports.mjs'), { all, one, run, saveSetting } = await import('../src/server/store.mjs');
 after(async () => { server.close(); server.closeAllConnections(); try { (await getReport('shop')).engine.close(); fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }); } catch { /* Windows may still hold a file */ } });
 
 const admin = { admin: true, email: 'admin@example.com' };
@@ -160,6 +166,88 @@ test('with roles in the model, a formula that could show hidden rows waits too, 
   assert.equal(readInfo('shop').live, 'v6');
 });
 
+test('new rows from GitHub that decide who sees what wait for an administrator, and all other rows go on', async () => {
+  const names = async () => (await rows('Product')).map(r => r[0]).sort(), held = () => describe('shop').held, again = async by => { await actRefresh(by, { action: 'refresh', id: 'shop' }); await idle(); }, ana = { email: 'ana@example.com', admin: false };
+  run("INSERT INTO access VALUES ('report', 'shop', 'ana@example.com', 'editor')");
+  // The role shows sales by the name of the product. Its price says nothing about that.
+  push({ 'shop/data/product.csv': 'Name,Price\nMug,5\nLamp,20\n' });
+  assert.equal((await look(null)).rows, 0);
+  assert.deepEqual([await rows('Product'), held()], [[['Mug', 5], ['Lamp', 20]], []]);
+  push({ 'shop/data/product.csv': 'Name,Price\nMug,6\nLamp,20\nVase,7\n', 'shop/data/sales.csv': 'Product,Units\nMug,9\nLamp,1\nVase,1\n' });
+  const p = await look(null), [wait] = held();
+  assert.deepEqual([p.rows, p.last.problem, readInfo('shop').live], [1, null, 'v6']);
+  assert.deepEqual([wait.name, wait.columns, wait.added, wait.removed, wait.rows], ['Product', ['Name'], 1, 0, [['Vase', 1]]]);
+  assert.deepEqual([await names(), (await rows('Sales')).map(r => r[1]).sort()], [['Lamp', 'Mug'], [1, 1, 9]]);
+  // Nobody gets around it: not by another refresh, not by a commit without a change, and not as an editor.
+  await again(ana); await look(); await again(admin);
+  await assert.rejects(actRefresh(ana, { action: 'approveRows', id: 'shop', hashes: [wait.hash] }), /permission/);
+  assert.deepEqual([await names(), held().map(h => h.hash)], [['Lamp', 'Mug'], [wait.hash]]);
+  // What was approved is this change and no other.
+  push({ 'shop/data/product.csv': 'Name,Price\nMug,6\nLamp,20\nVase,7\nCup,3\n' });
+  await look(null);
+  await assert.rejects(actRefresh(admin, { action: 'approveRows', id: 'shop', hashes: [wait.hash] }), /changed again/);
+  const next = held()[0].hash;
+  push({ 'shop/data/product.csv': 'Name,Price\nMug,6\nLamp,20\nVase,7\nCup,3\nPlate,1\n' });
+  await actRefresh(admin, { action: 'approveRows', id: 'shop', hashes: [next] }); // before OpenPBI saw the last commit
+  await idle();
+  assert.deepEqual([await names(), held()], [['Cup', 'Lamp', 'Mug', 'Vase'], []]);
+  await look(null);
+  assert.deepEqual([await names(), held()[0].rows], [['Cup', 'Lamp', 'Mug', 'Vase'], [['Plate', 1]]]);
+  // A change that is taken back does not wait any longer.
+  push({ 'shop/data/product.csv': 'Name,Price\nMug,6\nLamp,20\nVase,7\nCup,3\n' });
+  await look(null);
+  assert.deepEqual(held(), []);
+});
+
+test('a table that says who may see what: its first rows come with the approved commit, later ones wait', async () => {
+  const access = 'shop/Shop.SemanticModel/definition/tables/Access.tmdl', see = async user => (await (await getReport('shop')).engine.as({ user, roles: ['By email'] }).query("EVALUATE VALUES(Sales[Product])")).rows.flat().sort(), change = () => describe('shop').held.map(h => [h.name, h.columns, h.rows]);
+  push({ [access]: `table Access\n\n\tcolumn Email\n\t\tdataType: string\n\t\tsourceColumn: Email\n\n\tcolumn Product\n\t\tdataType: string\n\t\tsourceColumn: Product\n\n\tcolumn Note\n\t\tdataType: string\n\t\tsourceColumn: Note\n\n\tpartition Access = m\n\t\tmode: import\n\t\tsource =${M('access.csv')}`,
+    'shop/Shop.SemanticModel/definition/roles/By email.tmdl': "role 'By email'\n\tmodelPermission: read\n\n\ttablePermission Product = [Name] IN CALCULATETABLE(VALUES(Access[Product]), Access[Email] = USERPRINCIPALNAME())\n", 'shop/data/access.csv': 'Email,Product,Note\nana@example.com,Mug,\nben@example.com,Lamp,\n' });
+  assert.match((await look(null)).held, /row-level security/);
+  const approved = commit.slice(0, 7);
+  await act(admin, { action: 'approve', report: 'shop', commit });
+  await idle();
+  assert.deepEqual([change(), await see('ana@example.com'), await see('eve@example.com')], [[], ['Mug'], []]);
+  // Somebody who can push gives themself a product, and takes one from Ben. A design that needs no approval comes with it.
+  const mails = [], post = net.createServer(socket => { let body = false; socket.write('220 test\r\n'); socket.on('data', data => { for (const line of data.toString().split('\r\n').slice(0, -1)) { if (body) { if (line === '.') { body = false; socket.write('250 ok\r\n'); } else mails[mails.length - 1] += line + '\n'; } else if (line === 'DATA') { body = true; mails.push(''); socket.write('354 go\r\n'); } else if (line === 'QUIT') socket.end('221 bye\r\n'); else socket.write('250 ok\r\n'); } }); });
+  await new Promise(ok => post.listen(0, '127.0.0.1', ok));
+  saveSetting('smtp', { host: '127.0.0.1', port: post.address().port, user: '', from: 'reports@example.com' });
+  push({ 'shop/data/access.csv': 'Email,Product,Note\nana@example.com,Mug,hello\neve@example.com,Lamp,\n', 'shop/Shop.Report/definition/report.json': '{ "x": 1 }' });
+  const p = await look(null), live = readInfo('shop').live;
+  assert.deepEqual([p.current, p.held, p.rows], [true, false, 1]);
+  assert.deepEqual(change(), [['Access', ['Email', 'Product'], [['ben@example.com', 'Lamp', -1], ['eve@example.com', 'Lamp', 1]]]]);
+  assert.deepEqual([await see('eve@example.com'), await see('ben@example.com')], [[], ['Lamp']]);
+  await actRefresh(admin, { action: 'refresh', id: 'shop' });
+  await idle();
+  post.close(); saveSetting('smtp', {});
+  assert.equal(mails.length, 1, 'one email for one change');
+  assert.match(mails[0], /To: admin@example\.com\n[^]*Subject: Rows wait for your approval: Shop\n[^]*Access keeps the rows from before[^]*\/settings\/refresh\/shop/);
+  assert.ok(!/eve@|ben@/.test(mails[0]));
+  await actRefresh(admin, { action: 'approveRows', id: 'shop', hashes: describe('shop').held.map(h => h.hash) });
+  await idle();
+  assert.deepEqual([change(), await see('eve@example.com'), await see('ben@example.com'), readInfo('shop').live !== live], [[], ['Lamp'], [], true]);
+  assert.deepEqual(all('SELECT by, what FROM log ORDER BY rowid DESC LIMIT 2').map(l => `${l.by}: ${l.what}`), ['admin@example.com: Approved the new rows of Access in the report "Shop"', `admin@example.com: Approved commit ${approved} for the report "Shop"`]);
+});
+
+test('the columns that decide who sees what are found behind relationships, formulas and other tables', () => {
+  const column = (name, dataType = 'string') => ({ name, dataType, sourceColumn: name }), of = (names, more = {}) => ({ calculated: false, expression: '', columns: names.map(name => ({ name, source: name, expression: more[name] })) });
+  const names = { Access: ['Email', 'Region'], Region: ['Id', 'Name', 'People', 'Chief'], Shop: ['Shop', 'Region', 'City'], Product: ['Id', 'Price'], Sales: ['Shop', 'Product', 'Amount', 'Owner'], List: ['Name'], Calendar: ['Day'] };
+  const formula = { Region: { Chief: 'LOOKUPVALUE(Access[Email], Access[Region], [Name])' }, Sales: { Owner: 'RELATED(Region[Chief])' } }, join = (name, fromTable, fromColumn, toTable, toColumn) => ({ name, fromTable, fromColumn, toTable, toColumn });
+  const found = (table, filterExpression, change = {}) => {
+    const sources = { tables: { ...Object.fromEntries(Object.entries(names).map(([t, columns]) => [t, of(columns, formula[t])])), List: { calculated: true, expression: 'DISTINCT(SELECTCOLUMNS(Access, "Name", Access[Region]))', columns: [{ name: 'Name', source: '[Name]' }] }, ...change } };
+    const bim = { model: { tables: Object.entries(names).map(([name, columns]) => ({ name, columns: columns.map(c => column(c)) })), relationships: [join('a', 'Shop', 'Region', 'Region', 'Id'), join('b', 'Sales', 'Shop', 'Shop', 'Shop'), join('c', 'Sales', 'Product', 'Product', 'Id')], roles: [{ name: 'R', tablePermissions: [{ name: table, filterExpression }] }] } };
+    return Object.fromEntries([...deciding(bim, sources)].map(([t, columns]) => [t, [...columns].sort()]).sort());
+  };
+  const way = { Region: ['Id', 'Name'], Shop: ['Region', 'Shop'] };
+  assert.deepEqual(found('Region', '[Name] = "North"'), way);
+  assert.deepEqual(found('Region', '[Name] = LOOKUPVALUE(Access[Region], Access[Email], USERPRINCIPALNAME())'), { Access: ['Email', 'Region'], ...way });
+  assert.deepEqual(found('Region', 'IF(USERPRINCIPALNAME() <> "boss@example.com", FALSE(), [Name] IN VALUES(List[Name]))'), { Access: ['Region'], ...way });
+  assert.deepEqual(found('Region', '[Chief] = USERPRINCIPALNAME()'), { Access: ['Email', 'Region'], ...way });
+  assert.deepEqual(found('Sales', '[Owner] = USERPRINCIPALNAME()'), { Access: ['Email', 'Region'], ...way });
+  assert.deepEqual(found('Sales', '[Shop] = "One"'), {}); // a row of sales says itself where it was sold
+  assert.deepEqual(Object.keys(found('Region', 'NOT.A.FUNCTION([Name])')).length, 7); // what cannot be read lets nothing through
+});
+
 test('the measures behind the roles are found whatever their name is', () => {
   const measures = [['Plain', '1'], ['Odd]name', '[Plain] + 0'], ['Say "hi"', '2'], ['Back\\slash', '3'], ['Other', '[PLAIN]'], ['Loop', '[Loop] + [Other]']].map(([name, expression]) => ({ name, expression })), of = (...texts) => measuresBehind({ tables: [{ measures }] }, texts).map(([name]) => name);
   assert.deepEqual(of('[Region] = "["& [Odd]]name]'), ['odd]name', 'plain']);
@@ -185,10 +273,17 @@ test('a new query for a saved connection waits for an administrator, also in the
   assert.equal(describe('staff').tables[0].name, 'Pay'); // an administrator can give it another query instead
 });
 
+test('no process that reads somebody else\'s files gets the secret of the website', async () => {
+  await assert.rejects(importReport(path.join(home, 'none.pbix'), 'None', 'none'));
+  assert.deepEqual([...new Set(started.map(([script]) => script))].sort(), ['engine.mjs', 'extract.py', 'project.mjs', 'refresh.mjs', 'warm.mjs']);
+  assert.deepEqual(started.filter(([, secret]) => secret), []);
+});
+
 test('disconnecting keeps the report', async () => {
+  const { live } = readInfo('shop');
   await act(admin, { action: 'disconnect', id });
-  assert.deepEqual([listRepos(), readInfo('shop').live, fs.existsSync(path.join(home, 'data', 'repos', id)), one("SELECT tables FROM refresh WHERE report = 'shop'").tables], [[], 'v6', false, '{}']);
-  assert.equal((await rows('Sales')).length, 2);
+  assert.deepEqual([listRepos(), readInfo('shop').live, fs.existsSync(path.join(home, 'data', 'repos', id)), one("SELECT tables FROM refresh WHERE report = 'shop'").tables], [[], live, false, '{}']);
+  assert.equal((await rows('Sales')).length, 3);
 });
 
 test('a path of someone else\'s computer finds its file in the repository', () => {

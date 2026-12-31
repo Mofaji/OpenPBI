@@ -13,7 +13,7 @@ const { getAuth, OPEN_PATHS, sameOrigin } = await import('../src/server/auth.mjs
 const { act, openFor, recent, reportRole, sharedWith, workspace, workspaces, publish } = await import('../src/server/library.mjs');
 const { count } = await import('../src/server/limits.mjs');
 const { codes } = await import('../src/server/mail.mjs');
-const { db, one, run, saveSetting, seal, unseal } = await import('../src/server/store.mjs');
+const { all, db, log, one, run, saveSetting, seal, unseal } = await import('../src/server/store.mjs');
 after(() => { db().close(); fs.rmSync(DATA, { recursive: true, force: true }); });
 
 const auth = await getAuth(), PASSWORD = 'a long password';
@@ -32,6 +32,13 @@ async function join(email) { await call('sign-up/email', { name: email[0].toUppe
 test('the administrator of the first version signs in with the same password', async () => {
   assert.equal((await signIn('boss@example.com', 'the old password')).status, 200);
   assert.equal(person('boss@example.com').role, 'admin');
+});
+
+test('a new website takes only invited people, and does not say who was invited', async () => {
+  assert.equal((await call('sign-up/email', { name: 'Ana', email: 'ana@example.com', password: PASSWORD })).status, 200);
+  assert.equal(one("SELECT 1 AS yes FROM user WHERE email = 'ana@example.com'"), undefined);
+  assert.equal(fs.existsSync(path.join(DATA, 'outbox')), false, 'no code either');
+  saveSetting('signUp', 'anyone'); // for the tests below
 });
 
 test('sign-up needs the code from the email, and nobody can make themselves administrator', async () => {
@@ -168,6 +175,19 @@ test('who may do what', async () => {
   await act(eve, { action: 'unshare', kind: 'report', id: 'r1', email: ana.email });
   assert.equal(reportRole(ana, 'r1'), null);
   await assert.rejects(act(boss, { action: 'constructor' }), /Bad request/);
+
+  // All that changed who may open something is written down. What was refused is not.
+  await act(boss, { action: 'share', kind: 'workspace', id: team, email: eve.email, role: 'editor' }); // as it was
+  assert.deepEqual(all("SELECT by, what FROM log WHERE what LIKE '%Sales%' OR what LIKE '%Team%' OR by LIKE 'npm%'").map(l => `${l.by}: ${l.what}`), [
+    'npm run admin:create: Made boss@example.com an administrator',
+    'boss@example.com: Shared the report "Sales" with ana@example.com as viewer',
+    'boss@example.com: Shared the report "Sales" with ana@example.com as editor',
+    'boss@example.com: Shared the workspace "Team" with eve@example.com as editor',
+    'boss@example.com: Moved the report "Sales 2" from the workspace "General" to the workspace "Team"',
+    'eve@example.com: Stopped sharing the report "Sales 2" with ana@example.com']);
+  run("INSERT INTO log VALUES (?, 'x', 'More than a year ago')", Date.now() - 366 * 864e5);
+  log('boss@example.com', 'Something new');
+  assert.equal(one("SELECT 1 AS yes FROM log WHERE by = 'x'"), undefined);
 });
 
 test('a report with row-level roles opens only for people who can edit it', async () => {
