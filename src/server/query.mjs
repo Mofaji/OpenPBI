@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { dateToSerial, format as excelFormat } from 'numfmt';
 import { tidy } from '../visuals/style.js';
 import { isPicture, publicField, subtotals } from './definition.mjs';
+import { holding, pause } from './limits.mjs';
 
 const CACHE = 4000, BYTES = 32e6; // how many answers a report keeps in memory, and how much of them; the file of the slow ones has the same limit
 
@@ -15,8 +16,14 @@ const fieldDax = f => f.measure ? measureRef(f.measure) : f.aggregate ? `${f.agg
 const isGroup = f => !f.measure && !f.aggregate;
 const sameField = (a, b) => a.measure === b.measure && a.table === b.table && a.column === b.column && a.aggregate === b.aggregate && !a.spark === !b.spark;
 
-const findColumn = (bim, f) => bim.model.tables.find(t => t.name === f.table)?.columns.find(c => c.name === f.column);
-const findMeasure = (bim, name) => bim.model.tables.flatMap(t => t.measures ?? []).find(m => m.name === name);
+// The columns and measures of a model by name, and where its relationships lead. A question asks for many of them, and a model can have a hundred thousand.
+const lookups = new WeakMap();
+const lookup = ({ model }) => lookups.get(model) ?? lookups.set(model, {
+  columns: new Map(model.tables.map(t => [t.name, new Map((t.columns ?? []).map(c => [c.name, c]))])), measures: new Map(model.tables.flatMap(t => t.measures ?? []).map(m => [m.name, m])),
+  leads: Map.groupBy((model.relationships ?? []).filter(r => r.isActive !== false), r => r.fromTable),
+}).get(model);
+const findColumn = (bim, f) => lookup(bim).columns.get(f.table)?.get(f.column);
+const findMeasure = (bim, name) => lookup(bim).measures.get(name);
 
 const UNITS = { 1: ['UTCDate', 7], 0: ['UTCDate', 1], 2: ['UTCMonth', 1], 3: ['UTCFullYear', 1], 5: ['UTCSeconds', 1], 6: ['UTCMinutes', 1], 7: ['UTCHours', 1] };
 // { now }, { add, amount, unit }, { startOf, unit } -> a date as text.
@@ -117,7 +124,7 @@ export function conditions(query, { selections = {}, cross = [], highlight, from
   const origin = from ? [...conditions(from.query, from), pointsCondition(from.query, from.points)] : [];
   // A drillthrough page keeps the value it was saved with until it is opened for another one.
   const replaced = origin.filter(Boolean).flatMap(leaves).filter(isGroup).map(columnRef);
-  const saved = query.filters.filter(c => !(c.through && from && leaves(c).every(f => isGroup(f) && replaced.includes(columnRef(f)))));
+  const saved = [...query.filters, ...(query.own ?? [])].filter(c => !(c.through && from && leaves(c).every(f => isGroup(f) && replaced.includes(columnRef(f)))));
   return [...saved, ...slicers, ...marks, ...origin].filter(Boolean);
 }
 
@@ -132,11 +139,13 @@ const summarize = (groups, filters, columns) =>
 
 // The table whose rows connect these tables: from it a many-to-one relationship leads to each of the others.
 function between(bim, tables) {
-  return tables.find(start => {
-    const reached = new Set([start]);
-    for (const t of reached) for (const r of bim.model.relationships ?? []) if (r.fromTable === t && r.isActive !== false) reached.add(r.toTable);
-    return tables.every(t => reached.has(t));
-  });
+  const walk = (start, reached) => { const next = [start]; reached.add(start); for (const t of next) for (const r of lookup(bim).leads.get(t) ?? []) if (!reached.has(r.toTable)) { reached.add(r.toTable); next.push(r.toTable); } return reached; };
+  // A table that another one leads to never leads to more than that one. So only the last start can lead to all, and no table is visited more than twice.
+  const seen = new Set();
+  let start;
+  for (const t of tables) if (!seen.has(t)) walk(start = t, seen);
+  const reached = walk(start, new Set());
+  return tables.every(t => reached.has(t)) ? start : undefined;
 }
 
 // open: numbers of the group fields that split the rows; [] gives the grand total.
@@ -193,7 +202,7 @@ export function formatValue(value, format) {
   if (typeof value === 'string') return value;
   const number = value instanceof Date ? dateToSerial(value) : Number(value);
   if (!format && typeof value === 'number') format = '#,0.00'; // as in Desktop: decimals without a format, whole numbers arrive as bigint
-  if (!format || format === 'General') return value instanceof Date ? excelFormat('m/d/yyyy', number) : String(Math.round(number * 100) / 100);
+  if (!format || format === 'General' || format.length > 1000) return value instanceof Date ? excelFormat('m/d/yyyy', number) : String(Math.round(number * 100) / 100);
   try { return tidy(excelFormat(format, number), format); } catch { return String(number); }
 }
 
@@ -219,7 +228,7 @@ export function loadAnswers(file, cache = new Map()) {
   return cache;
 }
 const weights = new WeakMap(); // answer -> its bytes, about as many as it takes in memory
-const weigh = rows => rows?.reduce((n, row) => row.reduce((n, v) => n + 40 + (typeof v === 'string' ? 2 * v.length : 0), n + 100), 0) ?? 0;
+export const weigh = rows => rows?.reduce((n, row) => row.reduce((n, v) => n + 40 + (typeof v === 'string' ? 2 * v.length : 0), n + 100), 0) ?? 0;
 // What was not asked for the longest goes first.
 function trim(cache) {
   let count = 0, bytes = 0;
@@ -287,12 +296,14 @@ async function withParameters(bim, query, state, run) {
 // The engine works out every branch, so ask which one it is first. That is right only while nothing but the filters of the query reaches the table of the choice.
 // ponytail: only this plain form, and only for the values of a visual; a SWITCH(TRUE(), ...) still calculates all its branches.
 const PICK = /^\s*SWITCH\s*\(\s*(SELECTEDVALUE\s*\(\s*('(?:[^']|'')+'|\w+)\s*\[[^\]]+\]\s*(?:,\s*(?:"(?:[^"]|"")*"|-?[\d.]+)\s*)?\))\s*,([^]*)\)\s*$/i;
-const PART = /"(?:[^"]|"")*"|-?\d+(?:\.\d+)?|(?:'(?:[^']|'')+'|\w+)?\[(?:[^\]]|\]\])+\]/g;
+const PART = /\s*("(?:[^"]|"")*"|-?\d+(?:\.\d+)?|(?:'(?:[^']|'')+'|\w+)?\[(?:[^\]]|\]\])+\])\s*(,|$)/y;
 export function pickOf(bim, name) {
-  const expression = findMeasure(bim, name)?.expression, m = PICK.exec(Array.isArray(expression) ? expression.join('\n') : expression ?? ''), list = m?.[3].replace(/,\s*BLANK\s*\(\s*\)\s*$/i, ''), parts = list?.match(PART);
-  if (!parts || list.replace(PART, '').replace(/\s/g, '') !== ','.repeat(parts.length - 1)) return null;
-  const branch = parts.filter((p, i) => i % 2 || i === parts.length - 1 && parts.length % 2), table = m[2].replace(/^'|'$/g, '').replaceAll("''", "'");
-  if (parts.some((p, i) => p.endsWith(']') !== branch.includes(p) || (i % 2 === 0 && i < parts.length - 1 && p.endsWith(']'))) || branch.some(b => !findMeasure(bim, b.slice(b.indexOf('[') + 1, -1).replaceAll(']]', ']')))) return null;
+  const expression = findMeasure(bim, name)?.expression, m = PICK.exec(Array.isArray(expression) ? expression.join('\n') : expression ?? ''), list = m?.[3].replace(/,\s*BLANK\s*\(\s*\)\s*$/i, ''), parts = [];
+  if (!m) return null;
+  // One part after the other, up to the first that does not fit. A search through the whole text would take minutes for a long one.
+  for (let at = 0, more = ','; more; at = PART.lastIndex) { PART.lastIndex = at; const found = PART.exec(list); if (!found) return null; parts.push(found[1]); more = found[2]; }
+  const picks = i => i % 2 === 1 || i === parts.length - 1, branch = parts.filter((_, i) => picks(i)), table = m[2].replace(/^'|'$/g, '').replaceAll("''", "'");
+  if (parts.some((p, i) => p.endsWith(']') !== picks(i)) || branch.some(b => !findMeasure(bim, b.slice(b.indexOf('[') + 1, -1).replaceAll(']]', ']')))) return null;
   if (!bim.model.tables.some(t => t.name === table) || (bim.model.relationships ?? []).some(r => r.fromTable === table || r.toTable === table)) return null;
   let n = 0;
   return { table, branch, dax: `SWITCH(${m[1]}, ${parts.map(p => p.endsWith(']') ? n++ : p).join(', ')})` };
@@ -312,9 +323,15 @@ async function picksOf(bim, query, all, run) {
 
 // report.who: { unrestricted: true, user } or { user, roles }, from openFor in library.mjs. report.by: the signed-in person. report.signal: their browser went away.
 // state: { selections, cross: [{ query, points }], highlight: cross marks a share of the values and filters nothing, from: { query, points, ...state }, view: { open: [field numbers], point } }
-export async function queryVisual(report, saved, state = {}, timeout) {
+export const queryVisual = (report, ...rest) => holding(report.by ?? {}, async add => {
+  const stop = new AbortController();
+  let full; // why everything that still waits is dropped
+  const room = bytes => { try { add(bytes); } catch (e) { full ??= e; stop.abort(); throw e; } };
+  try { return await answerOf({ ...report, room, signal: AbortSignal.any([report.signal, stop.signal].filter(Boolean)) }, ...rest); } catch (e) { throw full ?? e; } finally { stop.abort(); }
+});
+async function answerOf(report, saved, state = {}, timeout) {
   const { bim } = report.engine;
-  const asked = [], run = dax => { const answer = ask(report, dax, timeout); asked.push(answer); return answer; };
+  const asked = [], run = async dax => { report.room(2 * dax.length); await pause(report.by); const answer = ask(report, dax, timeout); asked.push(answer); const result = await answer; report.room(weights.get(answer) ?? 0); return result; };
   // Tells the browser how many milliseconds an answer lasts that depends on the clock. At least a minute, so that a slow one is not asked again and again.
   const lasts = () => { const end = Math.min(...asked.map(a => ends.get(a) ?? Infinity)); return end < Infinity && { lasts: Math.max(60_000, end - Date.now()) }; };
   const { query, fields } = await withParameters(bim, saved, state, run);
@@ -362,7 +379,7 @@ export async function queryVisual(report, saved, state = {}, timeout) {
     if (groups.some(g => sameField(query.fields[g], spark))) return [i, by];
     const { dax, keys } = rowsDax(bim, { fields, bindings: [], sort: [{ field: spark }], limit: 20_000 }, { filters: applied.filters, tests: [] }, fields.slice(0, -1).map((_, k) => k)), { rows } = await run(dax);
     const at = name => keys.indexOf(name), places = new Map([...new Set(rows.map(r => String(+r[at('p' + n)] || r[at('p' + n)])))].map((v, k) => [v, k]));
-    for (const r of rows) { const key = JSON.stringify(groups.map((_, k) => jsonValue(r[at('p' + k)]))); if (!by.has(key)) by.set(key, []); by.get(key).push([places.get(String(+r[at('p' + n)] || r[at('p' + n)])), jsonValue(r[at('p' + (n + 1))])]); }
+    for (const r of rows) { await pause(report.by); const key = JSON.stringify(groups.map((_, k) => jsonValue(r[at('p' + k)]))); if (!by.has(key)) by.set(key, []); by.get(key).push([places.get(String(+r[at('p' + n)] || r[at('p' + n)])), jsonValue(r[at('p' + (n + 1))])]); }
     return [i, by];
   }));
   // A filter on a measure tests the rows that are shown. A total is that of the rows that pass, whatever the measure says of the total itself.
@@ -372,22 +389,25 @@ export async function queryVisual(report, saved, state = {}, timeout) {
     if (!wanted) return { rows: [] };
     const [result, drawn] = await Promise.all([run(wanted.dax).catch(e => { if (/interrupt/i.test(e.message) && groups.length) return piecemeal(wanted); throw e; }),
       sparks(groups).catch(e => { if (e.code === 'BUSY') throw e; return []; })]); // a table without its small lines is still a table
+    const rows = [];
+    for (const r of result.rows.slice(0, query.limit)) {
+      const raw = Object.fromEntries(wanted.keys.map((k, i) => [k, r[i]])), row = {};
+      // The same column can sit in two roles; both get its value.
+      for (const [i, f] of query.fields.entries()) {
+        await pause(report.by); // a text takes about 0.01 ms, and there can be a million of them
+        const from = 'p' + i in raw ? i : groups.find(g => sameField(query.fields[g], f));
+        if (from !== undefined && 'p' + from in raw) Object.assign(row, { ['p' + i]: jsonValue(raw['p' + from]), ['t' + i]: formatValue(raw['p' + from], raw['f' + i] ?? f.format) });
+      }
+      for (const [i, by] of drawn) row['p' + i] = by.get(JSON.stringify(groups.map(g => row['p' + g]))) ?? null;
+      for (const k in raw) if (k[0] === 'f' && raw[k] !== null) row[k] = raw[k]; // the format this row's value brings along
+      for (const i of groups) if ('o' + i in raw) row['o' + i] = jsonValue(raw['o' + i]);
+      for (const [i, b] of query.bindings.entries()) if (b.perRow) { await pause(report.by); const v = raw['b' + i]; row['b' + i] = jsonValue(v); if (v !== null && v !== undefined && typeof v !== 'string') row['x' + i] = formatValue(v, b.measure && findMeasure(bim, b.measure)?.formatString); }
+      rows.push(row);
+    }
     return {
       more: result.rows.length > query.limit,
       ...(query.type === 'custom' && { decimals: query.fields.flatMap((f, i) => { const at = wanted.keys.indexOf('p' + i); return !isGroup(f) && result.rows.some(r => typeof r[at] === 'number') ? [i] : []; }) }), // 2.0 and 2 are the same number in JSON, not in Power BI
-      rows: result.rows.slice(0, query.limit).map(r => {
-        const raw = Object.fromEntries(wanted.keys.map((k, i) => [k, r[i]])), row = {};
-        // The same column can sit in two roles; both get its value.
-        query.fields.forEach((f, i) => {
-          const from = 'p' + i in raw ? i : groups.find(g => sameField(query.fields[g], f));
-          if (from !== undefined && 'p' + from in raw) Object.assign(row, { ['p' + i]: jsonValue(raw['p' + from]), ['t' + i]: formatValue(raw['p' + from], raw['f' + i] ?? f.format) });
-        });
-        for (const [i, by] of drawn) row['p' + i] = by.get(JSON.stringify(groups.map(g => row['p' + g]))) ?? null;
-        for (const k in raw) if (k[0] === 'f' && raw[k] !== null) row[k] = raw[k]; // the format this row's value brings along
-        for (const i of groups) if ('o' + i in raw) row['o' + i] = jsonValue(raw['o' + i]);
-        query.bindings.forEach((b, i) => { if (b.perRow) { const v = raw['b' + i]; row['b' + i] = jsonValue(v); if (v !== null && v !== undefined && typeof v !== 'string') row['x' + i] = formatValue(v, b.measure && findMeasure(bim, b.measure)?.formatString); } });
-        return row;
-      }),
+      rows,
     };
   };
   const levels = !view ? query.levels ?? [] : query.totals ? subtotals(query.fields, open, query.totals) : [];

@@ -23,6 +23,7 @@ export const guarded = (handler, { admin = false } = {}) => async (request, cont
   if (!user) return Response.json({ error: 'Please sign in again.' }, { status: 401 });
   if (admin && !user.admin) return Response.json({ error: 'Only an administrator can do this.' }, { status: 403 });
   try { return await handler(request, { ...context, user }); } catch (e) {
+    if (e.code === 'BUSY') return Response.json({ error: 'You asked for a lot at once. Wait a moment and try again.' }, { status: 429 });
     if (e instanceof UserError) return Response.json({ error: e.message }, { status: e.status ?? 422 });
     throw e;
   }

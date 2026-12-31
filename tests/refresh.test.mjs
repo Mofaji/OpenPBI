@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { deflateRawSync } from 'node:zlib';
 import { DuckDBInstance } from '@duckdb/node-api';
 
 const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-refresh-'))), files = path.join(home, 'files'), DATA = path.join(home, 'data');
@@ -39,7 +40,7 @@ fs.writeFileSync(path.join(DATA, 'reports', ID, 'report.json'), JSON.stringify({
   con.closeSync();
 }
 
-const { act, describe, due, listSources, refresh } = await import('../src/server/refresh.mjs');
+const { act, describe, due, explained, listSources, refresh } = await import('../src/server/refresh.mjs');
 const { recent } = await import('../src/server/library.mjs');
 const { getReport, readInfo } = await import('../src/server/reports.mjs');
 const { all, one, run } = await import('../src/server/store.mjs');
@@ -60,12 +61,35 @@ test('a connection is tested, its folder stays outside OpenPBI, and only adminis
   assert.equal(listSources()[0].config.folder, files);
 });
 
-test('the file says where its tables come from', () => {
-  const { tables } = describe(ID);
+test('the file says where its tables come from', async () => {
+  const { tables } = await explained(ID);
   assert.deepEqual(tables.map(t => t.name), ['Sales', 'Product']);
   assert.equal(tables[0].found.place, 'C:\\Shop\\');
   assert.match(tables[0].found.sql, /read_csv\('sales\.csv'/);
   assert.deepEqual(tables[0].found.more, []);
+});
+
+test('the tables behind a table are found, also among very many', async () => {
+  const { explain } = await import('../src/engine/sources.mjs'), many = Array.from({ length: 600 }, (_, i) => `T${i}`), names = ['Sales table', 'Umsätze', 'Plain', 'Mixed', ...many];
+  const tables = Object.fromEntries(names.map(n => [n, { expression: n === 'Mixed' ? 'let a = #"Sales table", b = Umsätze, c = Plain.X, d = "Plain T1", e = Mixed in T2' : `Table.Combine({${many.join(', ')}})` }]));
+  const start = Date.now(), told = explain({ parameters: {}, tables }, names), took = Date.now() - start;
+  assert.deepEqual(told.get('Mixed').reads, ['Sales table', 'Umsätze', 'T2']);
+  assert.equal(told.get('T5').reads.length, 599);
+  assert.ok(took < 2000, `${took} ms`);
+});
+
+test('Power Query texts are read outside the website, and a report with too much in them can still be set up', async () => {
+  const packed = rows => `let\n    Source = Table.FromRows(Json.Document(Binary.Decompress(Binary.FromText("${deflateRawSync(`[${'[1],'.repeat(rows - 1)}[1]]`).toString('base64')}", BinaryEncoding.Base64), Compression.Deflate)), let _t = ((type nullable text) meta [Serialized.Text = true]) in type table [A = _t])\nin\n    Source`;
+  const save = texts => json('sources.json', { ...sources, tables: Object.fromEntries(Object.entries(texts).map(([n, expression]) => [n, { calculated: false, partitions: 1, columns: of('A'), expression }])) }), said = async () => (await explained(ID)).tables.map(t => [t.name, t.typed, t.found?.kind ?? null, t.reads]);
+  let last = performance.now(), longest = 0;
+  const clock = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now(); }, 10);
+  try {
+    save({ Few: packed(3), Many: packed(1.5e6), File: M('sales.csv'), Both: 'Table.Combine({Few, File})' });
+    assert.deepEqual(await said(), [['Few', true, null, []], ['Many', true, null, []], ['File', false, 'files', []], ['Both', false, null, ['Few', 'File']]]);
+    save({ Many: packed(1.5e6), More: packed(1.5e6), File: M('sales.csv') });
+    assert.deepEqual(await said(), [['Many', false, null, []], ['More', false, null, []], ['File', false, null, []]]);
+    assert.ok(longest < 500, `the website stood still for ${longest.toFixed()} ms`);
+  } finally { clearInterval(clock); json('sources.json', sources); }
 });
 
 test('new rows arrive with everything calculated again', async () => {
@@ -289,7 +313,28 @@ test('someone who asks a lot does not make others wait, and an answer nobody wai
   for (const r of reports) r.close();
 });
 
-// These texts come from an uploaded file or a commit, and the website reads them in its own process.
+test('an answer with more data than anybody can look at never reaches the website', async () => {
+  const { openReport } = await import('../src/engine/pool.mjs'), report = await openReport(dir), ask = rows => report.as({ unrestricted: true }).query(`EVALUATE SELECTCOLUMNS(GENERATESERIES(1, ${rows}), "t", REPT("x", 1000000))`);
+  assert.equal((await ask(3)).rows.length, 3);
+  await assert.rejects(ask(60), e => e.code === 'LARGE' && !/interrupt|too large/i.test(e.message)); // query.mjs looks for these words
+  assert.equal((await ask(3)).rows.length, 3);
+  report.close();
+});
+
+test('slow answers are prepared for one report after the other, and once for each that waits', async () => {
+  const { prepare } = await import('../src/server/refresh.mjs'), { ROOT } = await import('../src/server/reports.mjs'), ids = ['warm-a', 'warm-b'], seen = new Set();
+  for (const id of ids) { fs.cpSync(dir, path.join(ROOT, id, 'v1'), { recursive: true }); fs.writeFileSync(path.join(ROOT, id, 'report.json'), JSON.stringify({ name: id, live: 'v1', roles: [] })); }
+  let most = 0;
+  const watch = setInterval(() => { const now = process._getActiveHandles().filter(h => h.spawnargs?.some(a => a.endsWith('warm.mjs'))); most = Math.max(most, now.length); for (const h of now) seen.add(h.pid); }, 5);
+  const first = ['warm-a', 'warm-b', 'warm-b', 'warm-b'].map(prepare);
+  while (!seen.size) await new Promise(r => setTimeout(r, 5));
+  await Promise.all([...first, prepare('warm-a')]); // new rows for a report that is being prepared: once more
+  clearInterval(watch);
+  assert.deepEqual([most, seen.size], [1, 3]);
+  for (const id of ids) (await getReport(id)).engine.close();
+});
+
+// These texts come from an uploaded file or a commit.
 test('a Power Query text made to take for ever is read or refused at once', async () => {
   const { suggest, typed } = await import('../src/engine/sources.mjs'), quick = (what, work) => { const start = Date.now(), result = work(); assert.ok(Date.now() - start < 2000, `${what} took ${Date.now() - start} ms`); return result; };
   const many = Object.fromEntries([1, 2, 3, 4, 5].map(i => ['P' + i, i === 5 ? '"x"' : Array(300).fill('P' + (i + 1)).join(' & ')])), file = 'Csv.Document(File.Contents("C:\\\\a\\\\b.csv"))';
@@ -352,7 +397,7 @@ test('a refused version does not answer for the one that comes after it', async 
 });
 
 test('who is in a role counts at the moment when a new version goes live', async () => {
-  const { adoptVersion, inTurn } = await import('../src/server/reports.mjs'), folder = path.join(home, 'late'), live = path.join(DATA, 'reports', 'late', 'v1');
+  const { adoptVersion } = await import('../src/server/reports.mjs'), { inTurn } = await import('../src/server/limits.mjs'), folder = path.join(home, 'late'), live = path.join(DATA, 'reports', 'late', 'v1');
   fs.cpSync(dir, folder, { recursive: true }); fs.mkdirSync(path.dirname(live), { recursive: true });
   let open, end;
   inTurn('late', () => new Promise(r => { end = r; })); // an upload of the same report that still runs

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { openReport, ownEnv } from '../engine/pool.mjs';
+import { inTurn } from './limits.mjs';
 import { columnRef, loadAnswers } from './query.mjs';
 import { DATA } from './store.mjs';
 
@@ -104,15 +105,6 @@ const nextVersion = home => 'v' + (1 + Math.max(0, ...fs.readdirSync(home).map(d
 
 // When Desktop last refreshed the rows that were read into this folder, if the file says so: { refreshed }
 export const desktopRefresh = folder => { const { refreshed } = JSON.parse(fs.readFileSync(path.join(folder, 'sources.json'), 'utf8')); return refreshed && { refreshed }; };
-
-// Work with the same key runs one after the other, also when the one before it failed.
-const turns = globalThis.__openpbiTurns ??= new Map();
-export function inTurn(key, work) {
-  const turn = (turns.get(key) ?? Promise.resolve()).then(work, work), done = () => { if (turns.get(key) === turn) turns.delete(key); };
-  turns.set(key, turn);
-  turn.then(done, done);
-  return turn;
-}
 
 // The reader works in a folder like this, and leaves it behind when it is stopped halfway.
 const sweep = home => Promise.all(fs.readdirSync(home).filter(f => f.startsWith('.import-')).map(f => fs.promises.rm(path.join(home, f), { recursive: true, force: true, maxRetries: 3 })));

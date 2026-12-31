@@ -8,7 +8,7 @@ import { OurLogo, OurName, When } from '../../Chrome.jsx';
 import { Shell } from '../../Shell.jsx';
 import { KINDS } from '../../../engine/sources.mjs';
 import { listRepos, repoSources } from '../../../server/github.mjs';
-import { describe, listSources } from '../../../server/refresh.mjs';
+import { describe, explained, listSources } from '../../../server/refresh.mjs';
 import { Appearance, Devices, Password, People, Profile, Roles, SignUp, Theme } from './Forms.jsx';
 import { Repositories } from './Github.jsx';
 import { Mail } from './Mail.jsx';
@@ -35,9 +35,9 @@ const TABS = {
   email: ['Sign-up and email', true, user => { const { host = '', port = 587, user: name = '', from = '', password } = setting('smtp') ?? {}; return <><SignUp rule={signUpRule()} /><Mail smtp={{ host, port, user: name, from, saved: !!password }} ready={mailReady()} codes={codes()} email={user.email} /></>; }],
   brand: ['Logo and name', true, () => <Appearance {...brand()} />],
   theme: ['Theme', true, () => <Theme color={brand().color} />],
-  refresh: ['Data refresh', true, (user, id) => {
+  refresh: ['Data refresh', true, async (user, id) => {
     if (id) {
-      const report = describe(id);
+      const report = await explained(id);
       if (!report) notFound();
       return <><p><a href="/settings/refresh">All reports</a></p><h2 className="name">{report.name}</h2>{report.old ? <p>Import the file of this report again under the same name first. It came in before data refresh was built, and OpenPBI has to read once where its tables come from.</p> : <Setup report={report} kinds={kinds} sources={[...listSources(), ...repoSources().map(({ id, name, kind }) => ({ id, name, kind, repo: true, config: {} }))]} />}</>;
     }
@@ -74,7 +74,7 @@ export default async function Settings({ params }) {
     <Shell user={user} here={TABS[tab][1] ? 'admin' : 'settings'}>
       <div className="settings">
         <nav aria-label="Settings"><h2>You</h2>{ids.filter(id => !TABS[id][1] && id !== 'about').map(link)}{user.admin && <><h2>Administrator</h2>{ids.filter(id => TABS[id][1]).map(link)}</>}<h2>OpenPBI</h2>{link('about')}</nav>
-        <section><h1>{TABS[tab][0]}</h1>{TABS[tab][2](user, more)}</section>
+        <section><h1>{TABS[tab][0]}</h1>{await TABS[tab][2](user, more)}</section>
       </div>
     </Shell>);
 }

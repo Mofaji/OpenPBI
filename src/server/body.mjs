@@ -1,4 +1,5 @@
 // Reads what a browser sends, up to a limit. The size is counted while it comes in, because a request does not have to say how large it is.
+import { holding, pause } from './limits.mjs';
 import { UserError } from './reports.mjs';
 
 // -> a Response, so .json(), .arrayBuffer() and .formData() work as usual. They fail with a UserError when it is too much.
@@ -30,3 +31,15 @@ export async function filesOf(request, max, say, most = 20_000) {
 export async function jsonOf(request, max = 2e6) {
   try { return await bodyOf(request, max).json(); } catch (e) { if (e instanceof UserError) throw e; return null; }
 }
+
+// A question about a report goes to work(question), also null when it is not JSON. Until it has an answer, it takes about 12 bytes for each of its letters.
+export const questionOf = (request, person, work) => holding(person, async add => {
+  let question = null;
+  try {
+    const text = await bodyOf(request, 5e5).text();
+    add(12 * text.length);
+    await pause(person);
+    question = JSON.parse(text);
+  } catch (e) { if (e instanceof UserError || e.code === 'BUSY') throw e; }
+  return work(question);
+});

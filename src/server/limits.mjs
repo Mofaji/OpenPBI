@@ -11,3 +11,33 @@ export function count(key, minutes = 15) {
 }
 export const over = (key, max) => (recent(key)?.n ?? 0) >= max;
 export const forget = key => { counts.delete(key); };
+
+// Work with the same key runs one after the other, also when the one before it failed.
+const turns = globalThis.__openpbiTurns ??= new Map();
+export function inTurn(key, work) {
+  const turn = (turns.get(key) ?? Promise.resolve()).then(work, work), done = () => { if (turns.get(key) === turn) turns.delete(key); };
+  turns.set(key, turn);
+  turn.then(done, done);
+  return turn;
+}
+
+// The website does all its work in one thread. With `await pause(person)` between the pieces of long work for one person, everybody else gets a turn after every 30 ms of it.
+const began = globalThis.__openpbiBegan ??= new Map(); // person -> when work for them began in this round of the event loop
+export function pause(person) {
+  if (!began.has(person)) { began.set(person, performance.now()); setImmediate(() => began.delete(person)); }
+  else if (performance.now() - began.get(person) > 30) return inTurn(`pause ${person}`, () => new Promise(setImmediate)); // all the work of this person waits together
+}
+
+// Everybody shares the memory of the website, so what one person has under way takes a limited part of it: questions without an answer, and the rows for them.
+// work(add): add(bytes) counts until the work has ended, and stops it when it is too much. An estimate, as for the answers that are kept.
+const MOST = 200e6, held = globalThis.__openpbiHeld ??= new Map(); // person -> bytes
+export async function holding(person, work) {
+  let own = 0, ended = false;
+  const change = bytes => { const all = (held.get(person) ?? 0) + bytes; if (all) held.set(person, all); else held.delete(person); return all; };
+  const add = bytes => {
+    if (ended) return;
+    own += bytes;
+    if (change(bytes) > MOST) throw Object.assign(new Error('More data than the website can hold for one person'), { code: own > MOST ? 'LARGE' : 'BUSY' });
+  };
+  try { return await work(add); } finally { ended = true; change(-own); }
+}

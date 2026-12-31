@@ -74,6 +74,10 @@ test('only the files a report needs are taken from a project', () => {
 test('number formats', () => {
   assert.deepEqual([[6412, '#,0'], [0.913, '0%'], [1.5, '0.0"x"'], [null, '0'], [new Date(Date.UTC(2024, 0, 31)), 'yyyy-mm-dd'], [6412n, undefined], [6412, undefined]].map(([v, f]) => formatValue(v, f)),
     ['6,412', '91%', '1.5x', '', '2024-01-31', '6412', '6,412.00']);
+  // A model or a formula can give a format of any length. A long one takes time to read, and nobody writes one.
+  const start = performance.now();
+  assert.deepEqual([formatValue(1.239, '[$'.repeat(50_000)), formatValue(new Date(Date.UTC(2024, 0, 31)), 'y'.repeat(2000)), formatValue(2, `"${'a'.repeat(900)}"0`)], ['1.24', '1/31/2024', 'a'.repeat(900) + '2']);
+  assert.ok(performance.now() - start < 1000, `${(performance.now() - start).toFixed()} ms`);
 });
 
 test('a request stops at its limit, also when it does not say how large it is', async () => {
@@ -173,6 +177,66 @@ test('a question ends when nobody waits for it any more, and not before', async 
   assert.match(await ask('eli', AbortSignal.abort()) , /answer|Cancelled/);
 });
 
+test('the questions of one person take a limited amount of memory, and those of other people go on', async () => {
+  const { questionOf } = await import('../src/server/body.mjs'), ends = [], none = async () => {}, send = body => new Request('http://127.0.0.1/', { method: 'POST', body });
+  const ask = (person, size, work = () => new Promise(end => ends.push(end))) => questionOf(send(JSON.stringify('x'.repeat(size - 2))), person, work).then(() => 'answer', e => e.code ?? e.status);
+  let refused = 0;
+  const crowd = Array.from({ length: 100 }, () => ask('ana', 5e5).then(said => { if (said === 'BUSY') refused++; }));
+  while (ends.length + refused < 100) await new Promise(setImmediate);
+  assert.ok(ends.length >= 10 && ends.length <= 50, `${ends.length} questions of 500 KB at the same time`);
+  assert.deepEqual([await ask('ben', 100, none), await ask('ana', 5e5, none)], ['answer', 'BUSY']);
+  for (const end of ends) end();
+  await Promise.all(crowd);
+  assert.deepEqual([await ask('ana', 5e5, none), await ask('ana', 5e5 + 1, none)], ['answer', 413]);
+  const broken = new Request('http://127.0.0.1/', { method: 'POST', duplex: 'half', body: new ReadableStream({ pull(out) { out.error(Object.assign(new Error('the browser is gone'), { code: 'ECONNRESET' })); } }) });
+  assert.deepEqual(await Promise.all([send('{"a":1}'), send('{'), broken].map(request => questionOf(request, 'ana', async question => question))), [{ a: 1 }, null, null]);
+});
+
+test('the texts of many rows are made in pieces, so that nobody else waits for them', async () => {
+  const rows = Array.from({ length: 2000 }, (_, i) => Array.from({ length: 10 }, (_, k) => i + k / 7)), engine = { bim, personal: false, as: () => ({ query: async dax => ({ rows: /M9/.test(dax) ? rows : [[1]] }) }) };
+  const large = query({ fields: Array.from({ length: 10 }, (_, i) => ({ measure: 'M' + i, format: '#,0.00' })), limit: 2000 }), small = query({ fields: [{ measure: 'M' }] }), done = [];
+  const ask = (visual, by) => queryVisual({ engine, cache: new Map(), who: { unrestricted: true }, by }, visual).then(answer => { done.push(by); return answer; });
+  let last = performance.now(), longest = 0, on = true;
+  const start = last, look = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (on) setImmediate(look); };
+  try {
+    look();
+    const [answer] = await Promise.all([ask(large, 'ana'), ask(large, 'ana'), ask(large, 'ana'), ask(small, 'ben')]), all = performance.now() - start;
+    look();
+    assert.deepEqual([answer.rows.length, answer.rows[1999].t0, answer.rows[1999].t1, answer.rows[0].p9], [2000, '1,999.00', '1,999.14', 9 / 7]);
+    assert.equal(done[0], 'ben');
+    assert.ok(longest < all / 4, `nothing else happened for ${longest.toFixed()} of ${all.toFixed()} ms`);
+  } finally { on = false; }
+});
+
+test('many measures that each pick another one are looked at in pieces', async () => {
+  const names = Array.from({ length: 600 }, (_, i) => 'M' + i), choice = { table: 'P', column: 'N' }, picks = { model: { tables: [{ name: 'P', columns: [{ name: 'N', dataType: 'int64' }] }, { name: 'T', measures: names.map(name => ({ name, expression: `SWITCH(SELECTEDVALUE(P[N], 1), ${names.map((n, i) => `${i}, [${n}]`).join(', ')})` })) }] } };
+  const visual = query({ fields: names.map(measure => ({ measure })), filters: names.map(() => ({ op: 'In', fields: [choice], values: [[1]] })) }), engine = { bim: picks, personal: false, as: () => ({ query: async dax => ({ rows: [[/"v"/.test(dax) ? 1n : 5]] }) }) };
+  const start = performance.now();
+  let last = start, longest = 0, on = true;
+  const look = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (on) setImmediate(look); };
+  try {
+    look();
+    assert.equal((await queryVisual({ engine, cache: new Map(), who: { unrestricted: true }, by: 'ana' }, visual)).rows[0].p0, 5);
+    look();
+    assert.ok(longest < (performance.now() - start) / 2, `nothing else happened for ${longest.toFixed()} of ${(performance.now() - start).toFixed()} ms`);
+  } finally { on = false; }
+});
+
+test('a visual with more data than anybody can look at is refused, and the rest of it is not calculated', async () => {
+  const jobs = [], engine = { bim, personal: false, as: () => ({ query: (dax, { signal }) => new Promise((ok, no) => { const job = { ok }; jobs.push(job); signal.addEventListener('abort', () => { job.gone = true; no(new Error('Cancelled')); }); }) }) };
+  const ask = bindings => queryVisual({ engine, cache: new Map(), who: { unrestricted: true }, by: 'ana' }, query({ fields: [{ measure: 'M' }], bindings: Array.from({ length: bindings }, (_, i) => ({ measure: 'B' + i })) })).then(() => 'answer', e => e.code ?? e.message);
+  const large = { rows: [['x'.repeat(10e6)]] }, give = async () => { let given = 0; for (const job of jobs.splice(0)) if (!job.gone) { job.ok(large); given++; await new Promise(setImmediate); } return given; };
+  const asked = ask(50);
+  await new Promise(setImmediate);
+  assert.equal(jobs.length, 51);
+  const given = await give();
+  assert.deepEqual([await asked, given < 15], ['LARGE', true], `${given} answers of 20 MB`);
+  // What it took is given back.
+  const next = ask(5);
+  await new Promise(setImmediate);
+  assert.deepEqual([await give(), await next], [6, 'answer']);
+});
+
 test('answers take a limited amount of memory and disk, and what people use stays', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-answers-')), file = name => path.join(dir, name), megabyte = 'x'.repeat(500_000), asked = [], visual = query({ fields: [{ measure: 'M' }], slicers: [{ key: 's', fields: [field('n')], saved: [] }] });
   const report = (wait, more) => ({ engine: { bim, personal: false, as: () => ({ query: async dax => { asked.push(dax); if (wait) await new Promise(r => setTimeout(r, wait)); return { rows: [[megabyte]] }; } }) }, cache: new Map(), who: { unrestricted: true }, ...more });
@@ -249,7 +313,14 @@ test('a measure that only picks another one is calculated for the chosen one alo
   assert.deepEqual(pickOf(model(plain.replace(/\)$/, ', BLANK())')), 'Pick').branch, ['[Units]', '[Cost, all]']);
   // Everything else goes the usual way: a table with a relationship, a calculation in a branch, a name written another way.
   assert.equal(pickOf(model(plain, [{ fromTable: 'Sales', toTable: 'Metric' }]), 'Pick'), null);
-  for (const other of [plain.replace('[Units]', '[Units] * 2'), plain.replace("'Metric'", "'metric'"), plain + ' + 1', plain.replace(/\)$/, ', 0)'), 'SUM(Sales[Month])']) assert.equal(pickOf(model(other), 'Pick'), null, other);
+  for (const other of [plain.replace('[Units]', '[Units] * 2'), plain.replace("'Metric'", "'metric'"), plain + ' + 1', plain.replace(/\)$/, ', 0)'), plain.replace(/\)$/, ',)'), plain.replace('1, [Units],', '1 [Units],,'), 'SUM(Sales[Month])']) assert.equal(pickOf(model(other), 'Pick'), null, other);
+  // Also a very long text is only read once from its start to its end.
+  for (const long of ['a', '[', "'", '"', '1', '1,[Units],'].map(part => `SWITCH(SELECTEDVALUE('Metric'[No], 1), 1, ${part.repeat(50_000)})`)) {
+    const start = performance.now();
+    assert.equal(pickOf(model(long), 'Pick'), null);
+    const took = performance.now() - start;
+    assert.ok(took < 500, `${long.slice(43, 60)}: ${took.toFixed(0)} ms`);
+  }
 
   const ask = async (fields, filters = []) => {
     const asked = [], engine = { bim: model(plain), personal: false, as: () => ({ query: async dax => { asked.push(dax); return { rows: /SWITCH/.test(dax) ? [[1n]] : [] }; } }) };
@@ -261,4 +332,35 @@ test('a measure that only picks another one is calculated for the chosen one alo
   assert.match(first, /SWITCH\(.*TREATAS\(\{2\}, 'Metric'\[No\]\)/s);
   assert.match(second, /"p1", \[Cost, all\]/);
   assert.match((await ask([{ table: 'Metric', column: 'No', role: 'Category' }, chart[1]])).join(), /"p1", \[Pick\]/); // here every bar has its own choice
+});
+
+test('a question about a very large model is put together at once', () => {
+  const size = 20_000, all = Array.from({ length: size }, (_, i) => i), from = size - 300, none = { filters: [], tests: [] };
+  const large = { model: { tables: all.map(i => ({ name: `T${i}`, columns: [{ name: 'A', dataType: 'int64' }], measures: [{ name: `M${i}`, expression: '1' }] })), relationships: all.slice(1).map(i => ({ fromTable: `T${i - 1}`, toTable: `T${i}` })) } };
+  const columns = all.slice(from).reverse().map(i => ({ table: `T${i}`, column: 'A' })), quick = (what, work) => { const start = performance.now(), result = work(), took = performance.now() - start; assert.ok(took < 500, `${what}: ${took.toFixed()} ms`); return result; };
+  assert.equal(quick('1,000 measures', () => rowsDax(large, query({ fields: all.slice(-1000).map(i => ({ measure: `M${i}` })) }), none, [])).values.length, 1000);
+  assert.match(quick('a filter of 50,000 values', () => filtersDax(large, [{ op: 'In', fields: [columns[0]], values: all.concat(all, all).slice(0, 50_000).map(i => [i]) }])).filters[0], /^TREATAS\(\{0, 1, .*\}, 'T19999'\[A\]\)$/);
+  // The one table that leads to all the others, also when it is the last of them.
+  assert.match(quick('300 tables in a row', () => rowsDax(large, query({ fields: columns }), { filters: ['x'], tests: [] }, columns.map((_, i) => i))).dax, new RegExp(`"n", COUNTROWS\\('T${from}'\\)`));
+});
+
+test('all visuals of a page share its filters, and a visual has a limited number of fields, filters and rules', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-many-')), put = (file, value) => { const at = path.join(root, 'definition', file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, JSON.stringify(value)); };
+  try {
+    const entity = { Expression: { SourceRef: { Entity: "It's" } } }, M = { Measure: { ...entity, Property: 'M' } }, only = value => ({ filter: { From: [{ Name: 'i', Entity: "It's" }], Where: [{ Condition: { In: { Expressions: [{ Column: { ...entity, Property: 'n' } }], Values: [[{ Literal: { Value: `${value}L` } }]] } } }] } });
+    const visual = (name, fields, more) => put(`pages/p/visuals/${name}/visual.json`, { name, position: { x: 0, y: 0, width: 10, height: 10 }, visual: { visualType: 'tableEx', query: { queryState: { Values: { projections: Array(fields).fill({ field: M, queryRef: 'M' }) } } } }, ...more });
+    const page = filters => put('pages/p/page.json', { name: 'p', displayName: 'Sales', width: 100, height: 100, filterConfig: { filters: Array(filters).fill(only(1)) } }), load = () => loadDefinition(root, bim.model).server.p;
+    put('report.json', {}); put('pages/pages.json', { pageOrder: ['p'], activePageName: 'p' });
+    page(1000); visual('a', 1000, { filterConfig: { filters: [only(2)] } }); visual('b', 1);
+    const { a, b } = load();
+    assert.deepEqual([a.fields.length, a.filters.length, a.filters === b.filters], [1000, 1000, true]);
+    assert.deepEqual(active(a), ["TREATAS({1}, 'It''s'[n])", "TREATAS({2}, 'It''s'[n])"]);
+    const refused = e => e.code === 'SEMANTIC' && /page "Sales".* 1,000/.test(e.message);
+    visual('b', 1001); assert.throws(load, refused);
+    visual('b', 1); page(1001); assert.throws(load, refused);
+    // The totals of a matrix are a grouping for every level of its rows, and each of them goes through all fields.
+    const matrix = rows => visual('b', 1, { visual: { visualType: 'pivotTable', query: { queryState: { Rows: { projections: Array(rows).fill({ field: { Column: { ...entity, Property: 'n' } }, queryRef: 'n' }) } } } } });
+    page(1); matrix(100); assert.equal(load().b.levels.length, 100);
+    matrix(1000); assert.throws(load, refused);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

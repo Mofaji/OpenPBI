@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import test, { after } from 'node:test';
-import { gzipSync } from 'node:zlib';
+import { deflateRawSync, gzipSync } from 'node:zlib';
 
 const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-github-')));
 let files = {}, asked = [], commit = '', broken = null;
@@ -338,6 +338,19 @@ test('a new query for a saved connection waits for an administrator, also in the
   assert.match(p.last.problem, /new query.*\nPay, from Company database: SELECT name FROM hr\.salaries/);
   assert.equal(one("SELECT 1 AS yes FROM refresh WHERE report = 'staff'"), undefined);
   assert.equal(describe('staff').tables[0].name, 'Pay'); // an administrator can give it another query instead
+});
+
+test('rows that are typed into a project have a limit, and the website does not read them itself', async () => {
+  const from = 'much/Much.', design = Object.fromEntries(Object.entries(report).map(([k, v]) => [k.replace('shop/Shop.', from), v.replace('Shop.SemanticModel', 'Much.SemanticModel')])), packed = deflateRawSync(`[${'[1],'.repeat(1.5e6)}[1]]`).toString('base64');
+  const table = name => `table ${name}\n\n\tcolumn A\n\t\tdataType: string\n\t\tsourceColumn: A\n\n\tpartition ${name} = m\n\t\tmode: import\n\t\tsource = Table.FromRows(Json.Document(Binary.Decompress(Binary.FromText("${packed}", BinaryEncoding.Base64), Compression.Deflate)), type table [A = text])\n`;
+  push({ ...design, [from + 'SemanticModel/definition/model.tmdl']: 'model Model\n\tculture: en-US\n', [from + 'SemanticModel/definition/tables/One.tmdl']: table('One'), [from + 'SemanticModel/definition/tables/Two.tmdl']: table('Two') });
+  await look(null);
+  let last = performance.now(), longest = 0;
+  const clock = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now(); }, 10);
+  try { await act(admin, { action: 'publish', id, path: from + 'Report' }); await idle(); } finally { clearInterval(clock); }
+  const p = listRepos()[0].projects.find(x => x.report === 'much');
+  assert.match(p.last.problem, /typed into its tables are larger than 20 MB/); assert.ok(!p.live);
+  assert.ok(longest < 500, `the website stood still for ${longest.toFixed()} ms`);
 });
 
 test('no process that reads somebody else\'s files gets the secret of the website', async () => {

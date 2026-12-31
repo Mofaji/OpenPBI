@@ -22,8 +22,21 @@ export function attach(kind, { host, port, database, user, tls }, password, as, 
   return [`ATTACH ${text(`Server=${host},${port};Database=${database};Trusted_Connection=yes;${how}`)} AS ${as} (TYPE mssql, READ_ONLY)`];
 }
 
-// The texts below come from a file or a commit, and the website reads them itself. So each is read in a time that grows no faster than its length, and up to a limit.
+// The texts below come from a file or a commit. So a process of its own reads them (readSources in pool.mjs), and each in a time that grows no faster than its length, up to a limit.
 const LONG = 5e4;
+
+// What the Power Query texts of these tables tell -> table -> { rows: the SQL of rows that were typed into the file, typed: the text itself makes the rows, found: where it reads them, reads: the tables it uses }.
+export function explain({ parameters, tables }, names) {
+  let left = 20e6;
+  return new Map(names.map(name => {
+    const m = tables[name].expression, rows = typed(m)?.sql, found = rows ? null : suggest(m, parameters);
+    if (rows && (left -= rows.length) < 0) throw Object.assign(new Error('The rows that are typed into its tables are larger than 20 MB.'), { code: 'SEMANTIC' });
+    return [name, { rows, typed: !!rows || !found && /#table\s*\(|Table\.From(Rows|List|Records)\s*\(/.test(m.replace(/"(?:[^"]|"")*"/g, '""')), found, reads: [...namesIn(m)].filter(o => o !== name && Object.hasOwn(tables, o)) }];
+  }));
+}
+
+// The names that an M expression uses: plain words, and those in #"...". What stands in other texts is not a name.
+const namesIn = m => new Set(Array.from(m.matchAll(/#"((?:[^"]|"")*)"|"(?:[^"]|"")*"|[\p{L}\p{M}\p{N}_.]+/gu), ([word, quoted]) => quoted?.replaceAll('""', '"') ?? word));
 
 // The value of an M expression made of texts, parameters and &, or null. left: how much may still be read, because a parameter can name others many times.
 function known(expression, parameters, depth = 0, budget = { left: LONG }) {
@@ -59,7 +72,7 @@ export function typed(m) {
   const type = m.indexOf('type table ['), names = type < 0 ? [] : [...(/^type table \[([\s\S]*?)\]\s*[,)]/.exec(m.slice(type, type + LONG))?.[1] ?? '').matchAll(/(?:#"((?:[^"]|"")*)"|([\p{L}_][\p{L}\p{N}_. ]*))\s*(=?)/gu)].flatMap(([, a, b, is]) => is ? [a?.replaceAll('""', '"') ?? b.trim()] : []);
   let rows;
   const packs = [...m.matchAll(/Binary\.FromText\(\s*"([\w+/=]*)"\s*,\s*BinaryEncoding\.Base64/g)], packed = packs.length === 1 && ['Table.FromRows(', 'Json.Document(', 'Binary.Decompress(', 'Compression.Deflate'].every(f => m.includes(f)) && packs[0][1];
-  if (packed) try { rows = JSON.parse(inflateRawSync(Buffer.from(packed, 'base64'), { maxOutputLength: 5e7 })); } catch { return null; }
+  if (packed) try { rows = JSON.parse(inflateRawSync(Buffer.from(packed, 'base64'), { maxOutputLength: 2e7 })); } catch { return null; }
   else {
     const list = args(m, '#table')?.[1];
     if (!list?.startsWith('{')) return null;

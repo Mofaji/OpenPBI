@@ -4,10 +4,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { NODE, ownEnv } from '../engine/pool.mjs';
-import { KINDS, suggest, typed } from '../engine/sources.mjs';
+import { NODE, ownEnv, readSources } from '../engine/pool.mjs';
+import { KINDS } from '../engine/sources.mjs';
 import { build, hold, nextFolder, published, repoSources, tickRepos, waiting } from './github.mjs';
 import { reportRole, rolesInUse } from './library.mjs';
+import { inTurn } from './limits.mjs';
 import { mailReady, sendMail, siteUrl } from './mail.mjs';
 import { loadAnswers } from './query.mjs';
 import { adoptVersion, desktopRefresh, getReport, move, readInfo, ROOT, useData, UserError, withOldAnswers } from './reports.mjs';
@@ -16,11 +17,20 @@ import { all, DATA, log, one, run, seal, unseal } from './store.mjs';
 const HERE = /* turbopackIgnore: true */ process.cwd(), LIMIT = 30 * 60e3;
 const script = name => path.join(/* turbopackIgnore: true */ HERE, 'scripts', name);
 
-// Slow answers are calculated once, after an import, a refresh or an update of OpenPBI.
-export const prepare = id => new Promise(done => execFile(process.execPath, [script('warm.mjs'), id], { env: { ...ownEnv(), OPENPBI_WORKERS: '1' }, windowsHide: true, timeout: 3600_000 }, e => {
-  if (e) console.error(`Preparing ${id} failed: ${e.code ?? e.signal}`);
-  getReport(id).then(report => loadAnswers(report.answers, report.cache)).catch(() => {}).finally(done);
-}));
+// Slow answers are calculated once, after an import, a refresh or an update of OpenPBI. This can take up to 2 GB of memory, so it happens for one report after the other.
+// ponytail: a report that takes an hour holds up the others, and their slow answers are calculated when somebody asks. Let a few run side by side when that shows.
+const unprepared = globalThis.__openpbiUnprepared ??= new Set(); // reports whose turn has not come yet
+export function prepare(id) {
+  if (unprepared.has(id)) return;
+  unprepared.add(id);
+  return inTurn('slow answers', () => new Promise(done => {
+    unprepared.delete(id);
+    execFile(process.execPath, [script('warm.mjs'), id], { env: { ...ownEnv(), OPENPBI_WORKERS: '1' }, windowsHide: true, timeout: 3600_000 }, e => {
+      if (e) console.error(`Preparing ${id} failed: ${e.code ?? e.signal}`);
+      getReport(id).then(report => loadAnswers(report.answers, report.cache)).catch(() => {}).finally(done);
+    });
+  }));
+}
 
 // Runs the loader. It gets passwords through its input, not on the command line.
 function load(job, tell = () => {}) {
@@ -116,9 +126,14 @@ export function describe(id) {
   if (!fs.existsSync(file)) return { ...base, old: true, tables: [] }; // imported before refresh was built
   const from = JSON.parse(fs.readFileSync(file, 'utf8')), names = Object.keys(from.tables);
   return { ...base, tables: names.filter(n => !from.tables[n].calculated && from.tables[n].columns.some(c => !c.expression)).map(n => {
-    const t = from.tables[n], found = suggest(t.expression, from.parameters), text = t.expression.replace(/"(?:[^"]|"")*"/g, '""');
-    return { name: n, columns: t.columns.filter(c => !c.expression).map(c => c.source), found, typed: !!typed(t.expression) || (/#table\s*\(|Table\.From(Rows|List|Records)\s*\(/.test(text) && !found), reads: names.filter(o => o !== n && t.expression.includes(o) && new RegExp(`(^|[^\\w.])(#""|${o.replace(/[^\w]/g, '\\$&')})(?![\\w.])`).test(text)), parts: t.partitions, ...(saved?.tables[n] && { source: saved.tables[n].source, sql: saved.tables[n].sql }) };
+    const t = from.tables[n];
+    return { name: n, columns: t.columns.filter(c => !c.expression).map(c => c.source), parts: t.partitions, ...(saved?.tables[n] && { source: saved.tables[n].source, sql: saved.tables[n].sql }) };
   }) };
+}
+// The same with what the Power Query texts tell. When they are too long to read they tell nothing, and an administrator writes the queries.
+export async function explained(id) {
+  const report = describe(id), told = report && await readSources(sourcesFile(id), report.tables.map(t => t.name)).catch(e => { console.error(`The Power Query of ${id} could not be read: ${e.message}`); return new Map(); });
+  return report && { ...report, tables: report.tables.map(t => { const { found = null, typed = false, reads = [] } = told.get(t.name) ?? {}; return { ...t, found, typed, reads }; }) };
 }
 const Setup = z.object({ id: Id, every: z.enum(['never', 'hour', 'day']), at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Enter a time.'), tables: z.record(z.string().max(300), z.object({ source: Id, sql: z.string().trim().min(1).max(50_000) })) });
 function saveSetup({ id, every, at, tables }, user) {
@@ -262,8 +277,7 @@ export function tick(now = new Date()) {
   for (const f of all('SELECT f.* FROM refresh f JOIN report r ON r.id = f.report WHERE r.deleted IS NULL')) if (!running.reports.has(f.report) && due(f, one('SELECT max(at) AS at FROM refreshed WHERE report = ?', f.report)?.at, now)) try { refresh(f.report, null); } catch { /* nothing set up */ }
 }
 export function startSchedule() {
-  const old = withOldAnswers();
-  (async () => { for (const id of old) await prepare(id); })(); // one after the other
+  for (const id of withOldAnswers()) prepare(id);
   clearInterval(globalThis.__openpbiSchedule);
   globalThis.__openpbiSchedule = setInterval(() => { try { tick(); tickRepos(); } catch (e) { console.error('Schedule:', e); } }, 60e3);
   globalThis.__openpbiSchedule.unref();

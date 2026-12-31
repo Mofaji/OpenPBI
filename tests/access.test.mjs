@@ -233,7 +233,7 @@ test('one workspace never has two reports with the same name, because an upload 
 });
 
 test('uploads of one report wait for each other', async () => {
-  const { inTurn } = await import('../src/server/reports.mjs');
+  const { inTurn } = await import('../src/server/limits.mjs');
   const seen = [], work = (name, ms, fails) => async () => { seen.push('+' + name); await new Promise(r => setTimeout(r, ms)); seen.push('-' + name); if (fails) throw new Error(name); return name; };
   const [a, b, c] = await Promise.allSettled([inTurn('x', work('a', 60, true)), inTurn('x', work('b', 1)), inTurn('y', work('c', 1))]);
   assert.deepEqual([a.reason.message, b.value, c.value], ['a', 'b', 'c']);

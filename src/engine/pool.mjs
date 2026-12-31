@@ -49,7 +49,7 @@ function give(worker, job) {
   clearTimeout(worker.timer);
   worker.job = job;
   for (const person of job.by) pool.served.set(person, ++pool.turn);
-  worker.open.delete(job.task.data); worker.open.add(job.task.data);
+  if (job.task.data) { worker.open.delete(job.task.data); worker.open.add(job.task.data); }
   if (worker.open.size > OPEN) { const [oldest] = worker.open; worker.open.delete(oldest); worker.child.send({ close: oldest }, () => {}); }
   worker.child.ref(); worker.child.channel?.ref();
   worker.timer = setTimeout(() => { worker.late = true; worker.child.kill('SIGKILL'); }, job.task.timeout);
@@ -83,6 +83,9 @@ const run = (task, { by = new Set(), signal } = {}) => new Promise((resolve, rej
   pool.queue.push(job);
   next();
 });
+
+// What the Power Query texts of these tables tell, for a sources.json: see explain in sources.mjs.
+export const readSources = async (file, tables) => tables.length ? run({ sources: file, tables, timeout: 60_000 }) : new Map();
 
 // The same as openReport in engine.mjs, with the design of the pages. The time limit counts from the moment a process begins, not the waiting before.
 export async function openReport(dir, data = dir) {

@@ -124,7 +124,7 @@ test('the page of a custom visual makes no link, and takes HTML only where the b
 test('a click takes the filters of the clicked visual along, but not one on a measure', () => {
   const bim = { model: { tables: [{ name: 'T', columns: [{ name: 'Region', dataType: 'string' }, { name: 'Year', dataType: 'int64' }], measures: [{ name: 'M' }] }] } }, region = { table: 'T', column: 'Region' }, year = { table: 'T', column: 'Year' };
   const list = { op: 'In', fields: [year], values: [[2026]] }, top = { op: 'Top', field: region, by: { measure: 'M' }, count: 2, descending: true }, measure = { op: 'Compare', field: { measure: 'M' }, sign: '>', value: 5 }, page = { op: 'In', fields: [year], values: [[2025]] };
-  const clicked = { fields: [region, { measure: 'M' }], filters: [page, list, top, measure], own: [list, top, measure], slicers: [] }, { filters, tests } = filtersDax(bim, conditions({ fields: [], filters: [], slicers: [] }, { cross: [{ query: clicked, points: [{ 0: 'North' }] }] }));
+  const clicked = { fields: [region, { measure: 'M' }], filters: [page], own: [list, top, measure], slicers: [] }, { filters, tests } = filtersDax(bim, conditions({ fields: [], filters: [], slicers: [] }, { cross: [{ query: clicked, points: [{ 0: 'North' }] }] }));
   assert.equal(filters.length, 3); assert.equal(filters[0], `TREATAS({"North"}, 'T'[Region])`); assert.equal(filters[1], `TREATAS({2026}, 'T'[Year])`); assert.match(filters[2], /^CALCULATETABLE\(TOPN\(2,/); assert.deepEqual(tests, []);
 });
 
@@ -134,6 +134,9 @@ test('columns alone follow a slicer on a related table, and totals count only th
   const city = { op: 'In', fields: [{ table: 'Shop', column: 'City' }], values: [['Pune']] }, note = { table: 'Sales', column: 'Note', role: 'Values' };
   assert.match((await ask('custom', [note], [city]))[0], /"n", COUNTROWS\('Sales'\)/);
   assert.doesNotMatch((await ask('custom', [note], []))[0], /COUNTROWS/, 'without a filter every value is there');
+  assert.match((await ask('custom', [{ table: 'Shop', column: 'Id' }, note], [city]))[0], /"n", COUNTROWS\('Sales'\)/, 'from the many to the one, in any order');
+  bim.model = { ...bim.model, relationships: [{ ...bim.model.relationships[0], isActive: false }] };
+  assert.doesNotMatch((await ask('custom', [{ table: 'Shop', column: 'Id' }, note], [city]))[0], /COUNTROWS/, 'nothing connects these tables');
   const total = (await ask('tableEx', [note, { measure: 'M', role: 'Values' }], [{ op: 'Compare', field: { measure: 'M' }, sign: '>', value: 5 }])).find(q => /FILTER\(SUMMARIZECOLUMNS/.test(q) && !/TOPN/.test(q));
   assert.match(total ?? '', /\[z\] = 1/);
 });

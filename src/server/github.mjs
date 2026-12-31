@@ -8,8 +8,7 @@ import { pipeline, Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import { createGunzip } from 'node:zlib';
 import { z } from 'zod';
-import { ownEnv } from '../engine/pool.mjs';
-import { suggest, typed } from '../engine/sources.mjs';
+import { ownEnv, readSources } from '../engine/pool.mjs';
 import { place } from './library.mjs';
 import { mailReady, sendMail, siteUrl } from './mail.mjs';
 import { idle, refresh, refreshAgain, state } from './refresh.mjs';
@@ -170,7 +169,8 @@ export async function build(id, { repo, project, wanted }, tables, sources) {
   run('UPDATE project SET tried = ? WHERE report = ?', wanted, id);
   fs.rmSync(next, { recursive: true, force: true, maxRetries: 3 });
   fs.mkdirSync(next, { recursive: true });
-  const start = async (program, args) => { try { await promisify(execFile)(program, args, { env: ownEnv(), timeout: 180e3, windowsHide: true, maxBuffer: 1e7 }); } catch (e) { fs.rmSync(next, { recursive: true, force: true }); if (e.code === 2) throw new UserError(e.stderr.trim().replace(/^Refused: /, '')); console.error(e); throw new UserError('This project could not be read. The reason is in the log of the server.'); } };
+  const read = async work => { try { return await work; } catch (e) { fs.rmSync(next, { recursive: true, force: true }); if (e.code === 2) throw new UserError(e.stderr.trim().replace(/^Refused: /, '')); if (e.code === 'SEMANTIC') throw new UserError(e.message); console.error(e); throw new UserError('This project could not be read. The reason is in the log of the server.'); } };
+  const start = (program, args) => read(promisify(execFile)(program, args, { env: ownEnv(), timeout: 180e3, windowsHide: true, maxBuffer: 1e7 }));
   await start(process.execPath, ['--no-warnings', path.join(HERE, 'scripts', 'project.mjs'), path.join(folder, project.path), path.join(folder, project.model), next]);
   const model = JSON.parse(fs.readFileSync(path.join(next, 'sources.json'), 'utf8')), chosen = { ...tables }, own = {}, known = new Set(before ? Object.keys(JSON.parse(fs.readFileSync(path.join(from, 'sources.json'), 'utf8')).tables) : []);
   // Rows that were saved in Desktop and committed (.pbi/cache.abf) win over those of the version before.
@@ -181,9 +181,10 @@ export async function build(id, { repo, project, wanted }, tables, sources) {
     await start(PYTHON, [path.join(HERE, 'extractor', 'extract.py'), '--rows', path.join(folder, project.model, '.pbi', 'cache.abf'), rows]);
     base = { folder: rows, data: rows };
   }
-  for (const [name, t] of Object.entries(model.tables)) if (await new Promise(setImmediate) /* other people's requests go between two tables */ || !t.calculated && t.columns.some(c => !c.expression) && !chosen[name] && !project.saved) {
-    const rows = typed(t.expression), found = !rows && suggest(t.expression, model.parameters);
-    if (rows) own[name] = { source: 'typed', sql: rows.sql };
+  const without = Object.keys(model.tables).filter(name => !model.tables[name].calculated && model.tables[name].columns.some(c => !c.expression) && !chosen[name] && !project.saved);
+  for (const [name, { rows, found }] of await read(readSources(path.join(next, 'sources.json'), without))) {
+    await new Promise(setImmediate); // other people's requests go between two tables
+    if (rows) own[name] = { source: 'typed', sql: rows };
     // A table without a saved choice gets its query from Power Query, when that is simple enough and the place is known.
     else if ((!tables || !known.has(name)) && found?.sql && !found.more.length) {
       if (found.kind === 'files') { const file = inRepo(repo.found.files, found.place + found.file); if (file) chosen[name] = { source: `repo:${repo.id}`, sql: found.sql.replace(quoted(found.file), () => quoted(file)) }; }

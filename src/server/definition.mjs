@@ -166,7 +166,7 @@ export function loadDefinition(root, model) {
       const { browser, query } = readVisual(v, theme, model, packages), own = slicers.find(s => s.visual === v.name);
       if (query) {
         query.own = readFilterConfig(v.filterConfig, model);
-        query.filters = [...pageFilters, ...query.own];
+        query.filters = pageFilters; // one list for all of them
         query.slicers = slicers.filter(s => s.visual !== v.name && !off.has(`${s.visual}>${v.name}`));
         query.off = visuals.map(s => s.name).filter(s => off.has(`${s}>${v.name}`));
         browser.slicers = query.slicers.map(s => s.key);
@@ -175,11 +175,13 @@ export function loadDefinition(root, model) {
         if (filtered.length) browser.filtered = filtered;
         const through = targets.flatMap(t => query.fields.flatMap((f, i) => t.page !== page.name && isGroup(f) && same(f, t.field) ? [{ page: t.page, name: t.name, field: i }] : []));
         if (through.length) browser.through = through;
+        // The website goes through all of these for every question, and through the fields for every level of a matrix. The most that one visual of 15 real reports has is 14 fields and 5 levels.
+        if ([query.fields, query.bindings, query.sort, query.filters, query.own, query.slicers].some(list => list.length > 1000) || query.fields.length * query.levels.length > 25_000) throw Object.assign(new Error(`The page "${page.displayName}" has a visual with too many fields, filters or rules for its format. The most is 1,000 of each, and about 100 fields in the rows of a matrix.`), { code: 'SEMANTIC' });
         server[page.name][v.name] = query;
       }
       if (own?.field !== undefined) browser.custom.slicers = slicers.filter(s => s.visual === v.name && s.field !== undefined).map(s => ({ key: s.key, field: s.field, chosen: readChoice(s.saved) ?? [] }));
       else if (own) Object.assign(browser, { slicerKey: own.key, selected: readChoice(own.saved) ?? [], ...(v.visual.objects?.selection?.some(e => e.properties?.strictSingleSelect?.expr?.Literal?.Value === 'true') && { forced: true }) });
-      return weigh(browser, query?.fields, query?.bindings);
+      return weigh(browser, query?.fields, query?.bindings, query?.levels);
     });
     const paper = name => Object.assign({}, ...[...theme.styles.map(s => s.page?.['*']?.[name]?.[0]), page.objects?.[name]?.[0]?.properties].map(o => plain(o ?? {}, theme)));
     const wall = paper('background'), outside = paper('outspace'), around = blend(outside.color, outside.transparency ?? 0, '#FFFFFF');

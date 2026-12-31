@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { jsonOf } from '../../../../../server/body.mjs';
+import { questionOf } from '../../../../../server/body.mjs';
 import { openFor } from '../../../../../server/library.mjs';
 import { queryVisual, Unsupported } from '../../../../../server/query.mjs';
 import { guarded } from '../../../../../server/session.js';
@@ -32,8 +32,8 @@ function resolve(pages, { page, visual, selections, cross = [], from, points }) 
   return { query, selections, cross: marks, from: origin, points };
 }
 
-export const POST = guarded(async (request, { params, user }) => {
-  const body = Body.safeParse(await jsonOf(request));
+export const POST = guarded((request, { params, user }) => questionOf(request, user.email, async question => {
+  const body = Body.safeParse(question);
   if (!body.success) return Response.json({ error: 'Bad request.' }, { status: 400 });
   const report = (await openFor(user, (await params).id, body.data.as))?.report;
   const state = report && resolve(report.server, body.data);
@@ -42,10 +42,11 @@ export const POST = guarded(async (request, { params, user }) => {
     return Response.json(await queryVisual({ ...report, signal: request.signal }, state.query, { ...state, highlight: body.data.highlight, view: body.data.view }), { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     if (request.signal.aborted) return new Response(null, { status: 499 }); // the browser is gone
-    if (e.code === 'BUSY') return Response.json({ error: 'You asked for a lot at once. Wait a moment and try again.' }, { status: 429 });
+    if (e.code === 'BUSY') throw e; // guarded tells it
+    if (e.code === 'LARGE') return Response.json({ error: 'This visual has too much data to show.' }, { status: 422 });
     if (e instanceof Unsupported) return Response.json({ error: e.message }, { status: 422 });
     if (/interrupt/i.test(e.message)) return Response.json({ error: 'This visual took too long to calculate.' }, { status: 504 });
     console.error(`Query failed: ${report.id} / ${body.data.page} / ${body.data.visual}: ${e.name}`); // no message: it can hold row values
     return Response.json({ error: 'This visual could not be calculated.' }, { status: 500 });
   }
-});
+}));
