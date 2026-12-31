@@ -210,6 +210,35 @@ test('the words of a role are read in any case, as Power BI does', () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('a relationship, a mode and a role are read as Power BI reads them, or the model is refused', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-links-')), put = (file, value) => { const at = path.join(root, 'definition', file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, value); };
+  const ends = '\tfromColumn: A.Key\n\ttoColumn: B.Key\n', read = role => 'role R\n\tmodelPermission: read\n' + (role ?? '');
+  const model = (link, { settings = '', mode = '\t\tmode: import\n', more = '', role = read() } = {}) => {
+    put('model.tmdl', `model Model\n\tculture: en-US\n${settings}`);
+    for (const t of ['A', 'B']) put(`tables/${t}.tmdl`, `table ${t}\n${t === 'A' ? more : ''}\n\tcolumn Key\n\t\tdataType: string\n\t\tsourceColumn: Key\n\n\tpartition ${t} = m\n${mode}\t\tsource = 1\n`);
+    put('relationships.tmdl', `relationship r\n${link}`); put('roles/R.tmdl', role);
+    return readModel(root);
+  };
+  const link = (lines, column = ends) => model(lines + column).bim.model.relationships[0];
+  try {
+    for (const off of ['isActive: false', 'isActive: False', 'ISACTIVE: FALSE']) assert.equal(link(`\t${off}\n`).isActive, false, off);
+    for (const on of ['', '\tisActive\n', '\tIsActive: True\n']) assert.equal(link(on).isActive, true, on);
+    assert.deepEqual([link('\tcrossFilteringBehavior: BothDirections\n').crossFilteringBehavior, link('\tToCardinality: Many\n').toCardinality, model('\tJOINONDATEBEHAVIOR: DatePartOnly\n' + ends).sources.dateJoins], ['bothDirections', 'many', [['A', 'Key']]]);
+    for (const odd of ['isActive: no', 'crossFilteringBehavior: automatic', 'securityFilteringBehavior: some', 'joinOnDateBehavior: never']) assert.throws(() => link(`\t${odd}\n`), /setting that is not supported/, odd);
+    // Names count in any case too. One that is not there is a relationship less, and then a role filters less.
+    const { fromTable, fromColumn } = link('', '\tfromColumn: a.KEY\n\ttoColumn: B.Key\n');
+    assert.deepEqual([fromTable, fromColumn], ['A', 'Key']);
+    for (const gone of ['C.Key', 'A.Other']) assert.throws(() => link('', `\tfromColumn: ${gone}\n\ttoColumn: B.Key\n`), new RegExp(gone.replace('.', '\\[') + '\\]'));
+    assert.throws(() => model(ends, { settings: '\tDEFAULTMODE: DirectQuery\n', mode: '' }), /Only Import mode/);
+    assert.throws(() => model(ends, { mode: '\t\tMODE: directQuery\n' }), /Only Import mode/);
+    model(ends, { mode: '\t\tmode: Import\n' });
+    assert.throws(() => model(ends, { more: '\n\tCALCULATIONGROUP\n\t\tprecedence: 1\n\n\t\tcalculationItem X = 1\n' }), /Calculation groups/);
+    assert.deepEqual(model(ends, { role: read('\n\ttablePermission b = [Key] = "x"\n').replace('read', 'Read') }).bim.model.roles, [{ name: 'R', modelPermission: 'read', tablePermissions: [{ name: 'B', filterExpression: '[Key] = "x"' }] }]);
+    assert.throws(() => model(ends, { role: read('\n\ttablePermission B = [Key] = "x"\n') + '\nrole r\n\tmodelPermission: read\n' }), /twice/);
+    assert.throws(() => model(ends, { role: read('\n\ttablePermission B = [Key] = "x"\n\n\ttablePermission b = TRUE()\n') }), /twice/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a measure that only picks another one is calculated for the chosen one alone', async () => {
   const model = (expression, relationships = []) => ({ model: { relationships, tables: [
     { name: 'Metric', columns: [{ name: 'No', dataType: 'int64' }] }, { name: 'Sales', columns: [{ name: 'Month', dataType: 'string' }], measures: [{ name: 'Pick', expression }, { name: 'Units', expression: '1' }, { name: 'Cost, all', expression: '2' }] },

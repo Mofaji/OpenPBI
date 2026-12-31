@@ -83,17 +83,21 @@ export async function openReport(dir, data = dir) {
   // No \b in front: in JSON a line break or a tab before the name is \n or \t, and that letter would hide it.
   const personal = /USER(NAME|PRINCIPALNAME|OBJECTID|CULTURE)\b|CUSTOMDATA\b/i.test(JSON.stringify(bim));
   // A filter of a role that needs one value and finds two for this person stops everything, as in Power BI. With the marker, "is not" would let all rows through.
-  const checked = new Map(); // person and roles -> promise
+  const checked = new Map(); // person and roles -> { done: promise, until: when it has to be looked at again, because the filter asks for the date or the time }
   function sound(compiler, user, roles) {
     const key = JSON.stringify([user ?? null, [...roles].sort()]);
-    if (!checked.has(key)) checked.set(key, (async () => {
+    if (checked.get(key)?.until > Date.now()) return checked.get(key).done;
+    const look = { until: Infinity };
+    checked.set(key, look);
+    return look.done = (async () => {
       const filtered = new Set(bim.model.roles.filter(r => roles.includes(r.name)).flatMap(r => (r.tablePermissions ?? []).map(p => p.name)));
       for (const name of filtered) for (const { sql } of compiler.compileAll(full(`EVALUATE ROW("n", COUNTROWS('${name.replaceAll("'", "''")}'))`))) if (sql.includes(MULTIPLE)) {
+        const lasts = lasting(sql);
+        if (lasts) look.until = Math.min(look.until, (Math.floor(Date.now() / lasts) + 1) * lasts); // as long as an answer
         const con = await db.connect();
         try { await macros(con); await con.runAndReadAll(strict(sql)); } finally { con.closeSync(); }
       }
-    })().catch(e => { if (!e.message.includes(MULTIPLE)) checked.delete(key); throw e; }));
-    return checked.get(key);
+    })().catch(e => { if (!e.message.includes(MULTIPLE)) checked.delete(key); throw e; });
   }
 
   // identity: { unrestricted: true } or { user, roles }. A model with roles never opens without one.

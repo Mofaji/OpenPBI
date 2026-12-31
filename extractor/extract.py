@@ -28,7 +28,7 @@ CROSS_FILTER = {1: "oneDirection", 2: "bothDirections"}
 SECURITY_FILTER = {1: "oneDirection", 2: "bothDirections", 3: "none"}
 IMPORT_MODES = {0, 2}  # Import, Default
 ROW_NUMBER, CALC_COLUMN, CALC_TABLE_PARTITION = 3, 2, 2  # row number, calculated column, calculated table
-ROLE_READS = (2, 3)  # read; read and refresh
+ROLE_READS = {2: "read", 3: "readRefresh"}
 OBJECT_TABLE, OBJECT_COLUMN, OBJECT_MEASURE = 3, 4, 8
 
 
@@ -129,39 +129,62 @@ def copy_project(report, model, out):
     return abf
 
 
+# The settings of a relationship: the codes in the saved data, and what a text file means when it leaves the setting out.
+LINK = {"isActive": ({0: "false", 1: "true"}, "true"), "crossFilteringBehavior": (CROSS_FILTER, "oneDirection"), "securityFilteringBehavior": (SECURITY_FILTER, "oneDirection"),
+        "fromCardinality": (CARDINALITY, "many"), "toCardinality": (CARDINALITY, "one"), "joinOnDateBehavior": ({1: "dateAndTime", 2: "datePartOnly"}, "dateAndTime")}
 OLD_DATA = "The saved data is older than the model. Open the project in Desktop, refresh it, save it, and upload it again."
 
 
 def check_saved_data(model, folder):
-    """The saved data also holds the measures and the roles. Returns the DAX of the text files, { name: DAX }: someone may have
+    """The saved data also holds the measures, the roles and the relationships. Returns the DAX of the text files, { name: DAX }: someone may have
     changed it since, for example with an editor or an agent, and Desktop shows that as well."""
+    if (folder / "model.bim").exists():
+        raise Refused("The model of this project is a model.bim file. Save the project in Desktop with the TMDL format, and upload it again.")
+    unfenced = lambda text: text.strip().removeprefix("```").removesuffix("```").strip()
     measures = {}  # name -> its DAX. The lines of it stand deeper than those of its properties.
     for f in (folder / "definition" / "tables").glob("*.tmdl"):
         for quoted, plain, rest in re.findall(r"^\tmeasure (?:'((?:[^']|'')+)'|([^\s=]+))\s*=(.*(?:\n(?:\t\t\t.*|[ \t]*$))*)", f.read_text(encoding="utf-8-sig"), re.M):
-            measures[quoted.replace("''", "'") or plain] = re.sub(r"^\t\t\t", "", rest, flags=re.M).strip().removeprefix("```").removesuffix("```").strip()
-    query = model._metadata._meta._db.query
+            measures[quoted.replace("''", "'") or plain] = unfenced(re.sub(r"^\t\t\t", "", rest, flags=re.M))
     # Without rows the answer has no columns either, so take them by position.
-    listed = lambda table: {name for name, in query(f"select Name from {table}").itertuples(index=False)}
-    if measures.keys() != listed("Measure"):
+    rows = lambda sql: list(model._metadata._meta._db.query(sql).itertuples(index=False, name=None))
+    if measures.keys() != {name for name, in rows("select Name from Measure")}:
         raise Refused(OLD_DATA)
-    # The roles come from the saved data as well. A new or changed role that is missing there would show people too much.
-    squeeze = lambda text: re.sub(r"[\s`]", "", text)
-    saved = {(r, t, squeeze(f)) for r, t, f in query(
-        "select r.Name, t.Name, p.FilterExpression from TablePermission p join Role r on r.ID = p.RoleID join [Table] t on t.ID = p.TableID "
-        "where p.FilterExpression <> ''").itertuples(index=False)}
-    plain = lambda name: name.strip()[1:-1].replace("''", "'") if name.strip().startswith("'") else name.strip()
-    written, roles = set(), set()
-    # Roles may stand in any file, and Power BI reads their words in any case.
+    # The roles come from the saved data as well, and with them the relationships that they filter through and the functions that they call.
+    # Where the text files say something else, people could see too much. Only white space and comments do not count, outside of a text or a name.
+    squeeze = lambda text: re.sub(r"""("(?:[^"]|"")*"?|'(?:[^']|'')*'?|\[(?:[^\]]|\]\])*\]?)|//.*|--.*|/\*[\s\S]*?(?:\*/|\Z)|\s""", lambda m: re.sub(r"\s*\n\s*", "\n", m[1] or ""), unfenced(text))
+    name, plain = r"('(?:[^']|'')+'|[^\s=]+)", lambda name: name[1:-1].replace("''", "'") if name.startswith("'") else name
+    roles, filters, links, functions = {}, set(), [], set()
+    # They may stand in any file, and Power BI reads their words in any case.
     for f in (folder / "definition").rglob("*.tmdl"):
-        role = None
-        for line in re.split(r"^(?=role |\t[^\t\s])", f.read_text(encoding="utf-8-sig"), flags=re.M | re.I):
-            if m := re.match(r"role ('(?:[^']|'')+'|\S+)", line, re.I):
-                role = plain(m[1])
-                roles.add(role)
-            line = re.sub(r"^\t\t(annotation|extendedProperty)\b.*$", "", line, flags=re.M)
-            if role and (m := re.match(r"\ttablePermission ('(?:[^']|'')+'|[^\s=]+)\s*=(.*)", line, re.S | re.I)):
-                written.add((role, plain(m[1]), squeeze(m[2])))
-    if roles != listed("Role") or written != saved:
+        for part in re.split(r"^(?=\S|\t[^\t\s])", f.read_text(encoding="utf-8-sig"), flags=re.M):
+            if not part.startswith("\t"):
+                m = re.match(rf"(role|relationship|function)[ \t]+{name}(?:[ \t]*=([\s\S]*))?", part, re.I)
+                kind, settings = m and m[1].lower(), {}
+                if kind == "role":
+                    roles[role := plain(m[2])] = settings
+                elif kind == "relationship":
+                    links.append(settings)
+                elif kind == "function":
+                    functions.add((plain(m[2]), squeeze(m[3] or "")))
+            elif m := re.match(r"\t(\w+)[ \t]*:(.*)", part):
+                settings[m[1].lower()] = m[2].strip()
+            elif kind == "role" and re.match(r"\ttablePermission[ \t]", part, re.I):
+                part, *more = re.split(r"^\t\t(?=[^\t\s])", part, flags=re.M)
+                if not all(re.match("annotation|extendedProperty", m, re.I) for m in more):
+                    raise Refused("Object-level security is not supported yet.")
+                if m := re.match(rf"\ttablePermission[ \t]+{name}[ \t]*=([\s\S]*)", part, re.I):
+                    filters.add((role, plain(m[1]), squeeze(m[2])))
+    end = lambda link, side: [plain(x).lower() for x in re.findall(r"'(?:[^']|'')+'|[^'.]+", link.get(side, ""))]
+    same = [
+        ({role: settings.get("modelpermission", "none").lower() for role, settings in roles.items()}, {role: ROLE_READS.get(may, "none").lower() for role, may in rows("select Name, ModelPermission from Role")}),
+        (filters, {(r, t, squeeze(f)) for r, t, f in rows("select r.Name, t.Name, p.FilterExpression from TablePermission p join Role r on r.ID = p.RoleID join [Table] t on t.ID = p.TableID where p.FilterExpression <> ''")}),
+        ({(*end(l, "fromcolumn"), *end(l, "tocolumn"), *(l.get(k.lower(), usual).lower() for k, (_, usual) in LINK.items())) for l in links},
+         {(*(n.lower() for n in ends), *(codes.get(v, str(v)).lower() for v, (codes, _) in zip(values, LINK.values()))) for *ends, values in ((*r[:4], r[4:]) for r in rows(
+             f"select f.Name, coalesce(nullif(a.ExplicitName, ''), a.InferredName), t.Name, coalesce(nullif(b.ExplicitName, ''), b.InferredName), {', '.join('r.' + k for k in LINK)} from Relationship r "
+             "join [Table] f on f.ID = r.FromTableID and (f.SystemFlags & 1) = 0 join [Table] t on t.ID = r.ToTableID and (t.SystemFlags & 1) = 0 join [Column] a on a.ID = r.FromColumnID join [Column] b on b.ID = r.ToColumnID"))})]
+    if roles:  # files from before user-defined functions have no such table
+        same.append((functions, {(n, squeeze(e)) for n, e in rows("select Name, Expression from [Function]")} if rows("select name from sqlite_master where name = 'Function'") else set()))
+    if any(written != saved for written, saved in same):
         raise Refused(OLD_DATA)
     return measures
 

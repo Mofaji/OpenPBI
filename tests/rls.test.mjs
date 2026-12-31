@@ -85,6 +85,26 @@ test('a role filter that finds several values for a person gives no rows at all'
   }
 });
 
+// The clock can give a filter a second value while the report is open.
+test('a role filter that asks for the time is looked at again', async t => {
+  const from = path.join(DATA, 'reports', ID, 'v1'), dir = path.join(DATA, 'shift'), model = JSON.parse(fs.readFileSync(path.join(from, 'model.json'), 'utf8')), own = model.model.roles.find(r => r.name === 'Own region').tablePermissions[0];
+  fs.mkdirSync(dir);
+  fs.copyFileSync(path.join(from, 'data.duckdb'), path.join(dir, 'data.duckdb'));
+  const file = await DuckDBInstance.create(path.join(dir, 'data.duckdb')), con = await file.connect();
+  await con.run(`ALTER TABLE "Person" ADD COLUMN "Since" TIMESTAMP DEFAULT TIMESTAMP '2020-01-01'`);
+  await con.run(`INSERT INTO "Person" VALUES ('late@example.com', 'Asia', TIMESTAMP '2020-01-01'), ('late@example.com', 'Europe', now()::TIMESTAMP + INTERVAL 2 SECOND)`); // the engine asks for the time in UTC
+  con.closeSync(); file.closeSync();
+  model.model.tables.find(t => t.name === 'Person').columns.push({ name: 'Since', dataType: 'dateTime', sourceColumn: 'Since' });
+  own.filterExpression = '[Region] <> CALCULATE(VALUES(Person[Region]), Person[Email] = USERPRINCIPALNAME(), Person[Since] <= NOW())';
+  fs.writeFileSync(path.join(dir, 'model.json'), JSON.stringify(model));
+  const report = await openReport(dir), regions = async () => (await report.as({ user: 'late@example.com', roles: ['Own region'] }).query('EVALUATE DISTINCT(Sales[Region])')).rows.flat().sort();
+  assert.deepEqual(await regions(), Object.keys(PLACES).sort().filter(r => r !== 'Asia'));
+  await new Promise(r => setTimeout(r, 2100));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 }); // answers are kept for a minute at most
+  await assert.rejects(regions(), /multiple values/);
+  report.close();
+});
+
 // Another engine can give another number for the same question.
 test('answers that an older engine kept on disk are not used', async () => {
   const copy = id => { const v1 = path.join(DATA, 'reports', id, 'v1'); fs.cpSync(path.join(DATA, 'reports', ID), path.join(v1, '..'), { recursive: true }); for (const f of fs.readdirSync(v1)) if (f.startsWith('answers')) fs.rmSync(path.join(v1, f)); return v1; };

@@ -8,8 +8,11 @@ const TYPES = new Set(['string', 'int64', 'double', 'dateTime', 'decimal', 'bool
 const text = x => [x ?? ''].flat().join('\n');
 const defined = o => JSON.parse(JSON.stringify(o));
 // Power BI reads these words in any case, the parser only the way Desktop writes them. A role, a filter or a relationship it passed over would show people too much.
-const WORDS = Object.fromEntries(['role', 'relationship', 'table', 'model', 'tablePermission', 'columnPermission', 'metadataPermission', 'modelPermission', 'filterExpression', 'fromColumn', 'toColumn', 'fromCardinality', 'toCardinality', 'isActive', 'crossFilteringBehavior', 'securityFilteringBehavior'].map(w => [w.toLowerCase(), w]));
-const spelled = s => s.replace(/^\uFEFF/, '').replace(/^(?:role|relationship|table|model)(?=[ \t]+[^\s=])|^[ \t]+(?:(?:table|column)Permission(?=[ \t]+\S)|\w+(?=[ \t]*:))/gim, m => m.replace(/\w+/, w => Object.hasOwn(WORDS, w.toLowerCase()) ? WORDS[w.toLowerCase()] : w));
+const WORDS = Object.fromEntries(['role', 'relationship', 'table', 'model', 'calculationGroup', 'defaultMode', 'mode', 'tablePermission', 'columnPermission', 'metadataPermission', 'modelPermission', 'filterExpression', 'fromColumn', 'toColumn', 'fromCardinality', 'toCardinality', 'isActive', 'crossFilteringBehavior', 'securityFilteringBehavior', 'joinOnDateBehavior'].map(w => [w.toLowerCase(), w]));
+const spelled = s => s.replace(/^\uFEFF/, '').replace(/^(?:role|relationship|table|model)(?=[ \t]+[^\s=])|^[ \t]+(?:(?:table|column)Permission(?=[ \t]+\S)|calculationGroup(?=[ \t]*$)|\w+(?=[ \t]*:))/gim, m => m.replace(/\w+/, w => Object.hasOwn(WORDS, w.toLowerCase()) ? WORDS[w.toLowerCase()] : w));
+// The same counts for the values of settings, and for names. The first value that is known is the one that Power BI takes when nothing is written, and any other stops the import.
+const low = s => String(s).toLowerCase(), setting = (value, known, refuse) => known.find(k => low(k) === low(value ?? known[0])) ?? refuse();
+const byName = (list, what) => { const found = new Map(); for (const x of list) { if (found.has(low(x.name))) throw new Refused(`${what} ${x.name} stands in this model twice, which is not supported.`); found.set(low(x.name), x); } return found; };
 
 export function readModel(folder) {
   const bimFile = path.join(folder, 'model.bim'), root = path.join(folder, 'definition');
@@ -29,7 +32,8 @@ function convert({ model }) {
     if (t.calculationGroup) throw new Refused('Calculation groups are not supported yet.');
     for (const c of t.columns ?? []) if (c.type === 'calculated' || (!c.dataType && !c.sourceColumn)) c.expression = text(c.expression).trim() ? c.expression : 'BLANK()'; // a calculated column that was never filled in
     const [part] = t.partitions ?? [], calculated = part?.source?.type === 'calculated', columns = (t.columns ?? []).filter(c => c.type !== 'rowNumber');
-    if ((t.partitions ?? []).some(p => !['import', undefined, 'default'].includes(p.mode ?? model.defaultMode) || !['m', 'calculated', 'query', undefined].includes(p.source?.type))) throw new Refused(`Only Import mode is supported. Table: ${t.name}.`);
+    const other = () => { throw new Refused(`Only Import mode is supported. Table: ${t.name}.`); };
+    for (const p of t.partitions ?? []) { setting(low(p.mode ?? 'default') === 'default' ? model.defaultMode : p.mode, ['import', 'default'], other); if (!['m', 'calculated', 'query', undefined].includes(p.source?.type)) other(); }
     const parameter = calculated && columns.some(c => c.extendedProperties); // a field parameter: the engine lists its fields from the expression
     tables.push(defined({
       name: t.name, isHidden: !!t.isHidden, dataCategory: t.dataCategory,
@@ -46,19 +50,22 @@ function convert({ model }) {
     sources.tables[t.name] = { calculated, expression: text(part?.source?.expression ?? part?.source?.query), partitions: t.partitions?.length ?? 0,
       columns: columns.map(c => defined({ name: c.name, source: c.sourceColumn ?? c.name, expression: c.expression === undefined ? undefined : text(c.expression) })) };
   }
-  const known = new Set(tables.map(t => t.name)), relationships = (model.relationships ?? []).filter(r => known.has(r.fromTable) && known.has(r.toTable)).map(r => {
-    if (r.joinOnDateBehavior === 'datePartOnly') sources.dateJoins.push([r.fromTable, r.fromColumn]);
-    return { name: r.name, fromTable: r.fromTable, fromColumn: r.fromColumn, toTable: r.toTable, toColumn: r.toColumn, isActive: r.isActive !== false, fromCardinality: r.fromCardinality ?? 'many', toCardinality: r.toCardinality ?? 'one',
-      crossFilteringBehavior: r.crossFilteringBehavior ?? 'oneDirection', securityFilteringBehavior: r.securityFilteringBehavior ?? 'oneDirection' };
+  const known = byName(tables, 'The table'), ends = new Map(tables.map(t => [low(t.name), new Map(t.columns.map(c => [low(c.name), [t.name, c.name]]))])), relationships = (model.relationships ?? []).map(r => {
+    const refuse = why => { throw new Refused(`The relationship from ${r.fromTable}[${r.fromColumn}] to ${r.toTable}[${r.toColumn}] has a ${why}.`); }, odd = () => refuse('setting that is not supported');
+    const [[fromTable, fromColumn], [toTable, toColumn]] = ['from', 'to'].map(side => ends.get(low(r[side + 'Table']))?.get(low(r[side + 'Column'])) ?? refuse('column that is not in the model'));
+    if (setting(r.joinOnDateBehavior, ['dateAndTime', 'datePartOnly'], odd) === 'datePartOnly') sources.dateJoins.push([fromTable, fromColumn]);
+    return { name: r.name, fromTable, fromColumn, toTable, toColumn, isActive: setting(r.isActive, ['true', 'false'], odd) === 'true', fromCardinality: setting(r.fromCardinality, ['many', 'one'], odd), toCardinality: setting(r.toCardinality, ['one', 'many'], odd),
+      crossFilteringBehavior: setting(r.crossFilteringBehavior, ['oneDirection', 'bothDirections'], odd), securityFilteringBehavior: setting(r.securityFilteringBehavior, ['oneDirection', 'bothDirections', 'none'], odd) };
   });
-  for (const r of relationships) if (!['one', 'many'].includes(r.fromCardinality) || !['one', 'many'].includes(r.toCardinality) || !['oneDirection', 'bothDirections'].includes(r.crossFilteringBehavior) || !['oneDirection', 'bothDirections', 'none'].includes(r.securityFilteringBehavior)) throw new Refused(`The relationship from ${r.fromTable} to ${r.toTable} has a setting that is not supported.`);
   // Whatever a role hides has to stay hidden, so a kind of permission that is not known here stops the import.
   const roles = (model.roles ?? []).map(r => {
-    if (!['read', 'readRefresh'].includes(r.modelPermission)) throw new Refused(`The role ${r.name} may not read the model, which is not supported.`);
-    for (const p of r.tablePermissions ?? []) if ((p.metadataPermission ?? 'default') !== 'default' || p.columnPermissions?.length) throw new Refused('Object-level security is not supported yet.');
-    for (const p of r.tablePermissions ?? []) if (!known.has(p.name)) throw new Refused(`The role ${r.name} filters the table ${p.name}, which is not in the model.`);
-    return { name: r.name, modelPermission: 'read', tablePermissions: (r.tablePermissions ?? []).filter(p => text(p.filterExpression).trim()).map(p => ({ name: p.name, filterExpression: text(p.filterExpression) })) };
+    setting(r.modelPermission ?? 'none', ['read', 'readRefresh'], () => { throw new Refused(`The role ${r.name} may not read the model, which is not supported.`); });
+    for (const p of r.tablePermissions ?? []) if (low(p.metadataPermission ?? 'default') !== 'default' || p.columnPermissions?.length) throw new Refused('Object-level security is not supported yet.');
+    for (const p of r.tablePermissions ?? []) if (!known.has(low(p.name))) throw new Refused(`The role ${r.name} filters the table ${p.name}, which is not in the model.`);
+    byName(r.tablePermissions ?? [], `The filter of the role ${r.name} on`);
+    return { name: r.name, modelPermission: 'read', tablePermissions: (r.tablePermissions ?? []).filter(p => text(p.filterExpression).trim()).map(p => ({ name: known.get(low(p.name)).name, filterExpression: text(p.filterExpression) })) };
   });
+  byName(roles, 'The role');
   const functions = (model.functions ?? []).map(f => ({ name: f.name, expression: text(f.expression) }));
   return { bim: { model: { culture: model.culture ?? 'en-US', tables, relationships, roles, ...(functions.length && { functions }) } }, sources };
 }

@@ -163,6 +163,15 @@ test('with roles in the model, a formula that could show hidden rows waits too, 
     push(before);
     await look(null);
   }
+  // Another type can join other rows, and another language compares and writes texts in another way.
+  for (const [file, from, to] of [['tables/Product.tmdl', 'dataType: double', 'dataType: int64'], ['model.tmdl', 'culture: en-US', 'culture: tr-TR']]) {
+    const name = 'shop/Shop.SemanticModel/definition/' + file, before = files[name];
+    assert.ok(before.includes(from));
+    push({ [name]: before.replace(from, to) });
+    assert.match((await look(null)).held ?? '', /row-level security/, to);
+    push({ [name]: before });
+    await look(null);
+  }
   push({ [tables + 'Sales.tmdl']: sales('Big').replace('\tmeasure Total', '\tmeasure Double = 2 * [Total]\n\n\tmeasure Total') });
   await look(null);
   assert.equal(readInfo('shop').live, 'v6');
