@@ -41,7 +41,8 @@ function save({ id, ...info }) {
   move(file + '.tmp', file);
 }
 
-export const coverFile = ({ id, live }) => path.join(ROOT, id, live, 'cover.webp');
+// Not cover.webp: up to 0.2.0 such a picture could hold more than its own report, so those are never shown again.
+export const coverFile = ({ id, live }) => path.join(ROOT, id, live, 'picture.webp');
 export function readCover(id) {
   const info = ID.test(id) ? readInfo(id) : null;
   return info && fs.existsSync(coverFile(info)) ? fs.readFileSync(coverFile(info)) : null;

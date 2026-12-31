@@ -101,7 +101,7 @@ function Report({ id, name, refreshed, published, cover, definition, place, edit
       const node = frame.current?.querySelector('.page');
       if (!node || node.querySelector('[aria-busy=true]') || document.fonts.status !== 'loaded') return;
       clearInterval(timer); covered.current = true;
-      takeCover(node, page.width, page.height).then(body => fetch(`/api/reports/${id}/cover`, { method: 'POST', body })).catch(() => {});
+      takeCover(node, page.width, page.height, id).then(body => fetch(`/api/reports/${id}/cover`, { method: 'POST', body })).catch(() => {});
     }, 1000);
     return () => clearInterval(timer);
   }, [page, selections, cross, hidden]);

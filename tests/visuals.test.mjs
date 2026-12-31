@@ -4,6 +4,7 @@ import test from 'node:test';
 import { conditions, filtersDax } from '../src/server/query.mjs';
 import { readChoice, subtotals } from '../src/server/definition.mjs';
 import { airOf, apart, dateTicks, forecastOf, isLow, niceRange, placeLabel, sideward, statistic, telling, ticksIn, trendOf, unitOf, upward } from '../src/visuals/axis.js';
+import { ownFiles } from '../src/app/r/[id]/cover.js';
 import { branches, day, dayEnd, dayStart, dayText, period, toggle } from '../src/visuals/choice.js';
 import { display, fill, hues, pick, pictureIn, resource, shorten, takesTurns, wordless, wrap } from '../src/visuals/style.js';
 import { barOf, best, layout, open, remove, resolve, split, start, swap } from '../src/visuals/tree.js';
@@ -172,6 +173,12 @@ test('a picture address in a row is loaded only when the model marks the field a
   assert.equal(resource('r', 'res:../../x'), '/api/reports/r/resources/..%2F..%2Fx');
   assert.equal(resource('r', 'res:a_(1)\'.png'), '/api/reports/r/resources/a_%281%29%27.png');
   assert.equal(resource('r', 'javascript:alert(1)'), undefined);
+});
+
+test('the small picture of a report takes only the pictures of this report', () => {
+  const logo = resource('shop', "res:logo (1)'s.png"), html = `<img src="${logo}"/><p style="background:url(${logo})"/> see /api/reports/other/cover and /api/reports/../../settings/people now, /api/reports/shop/cover, /api/reports/shop/resources/.., /api/reports/shop/resources/%2e%2e, /api/reports/shop2/resources/a.png`;
+  assert.deepEqual(ownFiles(html, 'shop'), [logo]);
+  assert.deepEqual(ownFiles('<p>no picture</p>', 'shop'), []);
 });
 
 test('a decomposition tree stands where Desktop puts it', () => {
