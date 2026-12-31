@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readModel } from '../src/engine/tmdl.mjs';
-import { bodyOf, jsonOf } from '../src/server/body.mjs';
+import { bodyOf, filesOf, jsonOf } from '../src/server/body.mjs';
 import { loadDefinition, parseLiteral, readFilter, shade } from '../src/server/definition.mjs';
 import { conditions, daxLiteral, filtersDax, formatValue, queryVisual, rowsDax, pickOf } from '../src/server/query.mjs';
 import { fill, pictureIn } from '../src/visuals/style.js';
@@ -88,6 +88,20 @@ test('a request stops at its limit, also when it does not say how large it is', 
   assert.deepEqual([await jsonOf(text('{"a":1}')), await jsonOf(text('{')), await jsonOf(new Request('http://127.0.0.1/', { method: 'POST' }))], [{ a: 1 }, null, null]);
   // Every route reads its request this way.
   for (const file of fs.readdirSync('src/app/api', { recursive: true }).map(f => path.join('src/app/api', String(f))).filter(f => f.endsWith('route.js'))) assert.ok(!/request\.(json|text|arrayBuffer|formData|blob)\(/.test(fs.readFileSync(file, 'utf8')), file);
+});
+
+test('the files of a project arrive as they are, and reading them ends soon whatever is sent', async () => {
+  const mark = '----x', part = (head, text = '') => `--${mark}\r\n${head}\r\n\r\n${text}\r\n`, name = n => `Content-Disposition: form-data; name="${n}"; filename="f"`;
+  const send = (body, type = `multipart/form-data; boundary=${mark}`) => filesOf(new Request('http://x/', { method: 'POST', body, headers: { 'Content-Type': type } }), 30e6);
+  // The same as the built-in reader gives, also for bytes that look like the end of a file.
+  const form = new FormData(), files = [['Büro "A".Report/definition.pbir', '{}'], ['a/definition/leer.json', ''], ['a/.pbi/cache.abf', Buffer.from([0, 255, 13, 10, 45, 45, 13, 10, 13, 10])]];
+  for (const [n, bytes] of files) form.append(n, new File([bytes], 'f'));
+  const got = await filesOf(new Request('http://x/', { method: 'POST', body: form }), 1e6);
+  assert.deepEqual(got.map(([n, bytes]) => [n, Buffer.from(bytes)]), files.map(([n, bytes]) => [n, Buffer.from(bytes)]));
+  await assert.rejects(send(part(name('a')).repeat(20_001) + `--${mark}--`), /more than 20,000 files/);
+  for (const bad of [`--${mark}\r\n` + 'a:\r\n'.repeat(5e6), part(name('a'.repeat(1e6))) + `--${mark}--`, part('a: b') + `--${mark}--`, part(name('a')), '', 'x']) await assert.rejects(send(bad), /could not be read/);
+  await assert.rejects(send(part(name('a')) + `--${mark}--`, 'multipart/form-data'), /could not be read/);
+  await assert.rejects(filesOf(new Request('http://x/', { method: 'POST', body: form }), 100, 'Too large.'), /Too large/);
 });
 
 test('packed copies of the project stay out of the Docker image', () => {

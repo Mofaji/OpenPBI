@@ -1,15 +1,20 @@
-"""The check that a PBIP project's saved data has the same measures and roles as its text files, the DAX of those files, and times without a loss.
+"""The check that a PBIP project's saved data has the same measures and roles as its text files, the DAX of those files, times without a loss, and what a file may unpack to.
 Run: .venv/Scripts/python tests/saved_data_test.py"""
+import io
 import sqlite3
+import struct
 import sys
 import tempfile
+import tracemalloc
+import zipfile
+import zlib
 from pathlib import Path
 from types import SimpleNamespace as Obj
 
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "extractor"))
-from extract import Refused, check_saved_data, whole_times
+from extract import Refused, check_saved_data, extract, unpack_report, whole_times
 
 ROLE = "role '{}'\n\tmodelPermission: read\n\n\ttablePermission {} = {}\n\n\tannotation PBI_Id = 1a2b\n"
 OWN = "[Email] = USERPRINCIPALNAME()"
@@ -72,4 +77,48 @@ assert refused([], one, {}), "a role that the files lack"
 assert refused([], one, file(role="Other")), "renamed role"
 assert refused([], one, file(table="Sales")), "filter on another table"
 assert refused([], one, file(text='[Email] = "x"')), "changed filter"
+
+# A .pbix is a zip: the data as it is, the rest packed.
+STORED, PACKED, BZIP2 = zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2
+PAGE = "Report/definition/report.json"
+
+
+def packed(*parts):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        for name, data, how in parts:
+            z.writestr(name, data, how)
+    return buffer.getvalue()
+
+
+def unpacked(data, work=unpack_report, name="Report.pbix"):
+    """What is in the folder after a step, or why it was refused."""
+    with tempfile.TemporaryDirectory() as folder:
+        source, out = Path(folder, name), Path(folder, "out")
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(data)
+        try:
+            work(source, out)
+        except Refused as e:
+            return str(e)
+        return {f.relative_to(out).as_posix(): f.read_bytes() for f in out.rglob("*") if f.is_file()}
+
+
+model, big = ("DataModel", b"rows", STORED), bytes(60 * 2**20)
+assert unpacked(packed((PAGE, b"{}", PACKED), model)) == {"report/definition/report.json": b"{}", "DataModel": b"rows"}, "as Desktop packs it"
+assert "packed in a way" in unpacked(packed((PAGE, b"{}", BZIP2), model)), "another way of packing, which Python cannot unpack in pieces"
+assert "packed in a way" in unpacked(packed((PAGE, b"{}", PACKED), ("DataModel", b"rows", PACKED))), "the data is never packed twice"
+assert "unsafe path" in unpacked(packed((PAGE, b"{}", PACKED), ("Report/definition/" + "a/" * 20 + "b", b"", PACKED), model)), "folders in folders without end"
+# A part of 60 MB that says it has 100 bytes: only these may be unpacked.
+forged = bytearray(packed((PAGE, big, PACKED), model))
+for at, size in ((0, 22), (forged.index(b"PK\x01\x02"), 24)):  # where the size stands, in the part itself and in the list of parts
+    struct.pack_into("<I", forged, at + size, 100)
+    struct.pack_into("<I", forged, at + size - 8, zlib.crc32(big[:100]))
+tracemalloc.start()
+assert len(unpacked(bytes(forged))["report/definition/report.json"]) == 100
+assert tracemalloc.get_traced_memory()[1] < 5 * 2**20, "unpacked in pieces"
+tracemalloc.stop()
+# The reader of the data would open a zip by itself, without any limit.
+inner = packed(("DataModel", b"rows", STORED), ("DataMashup", b"", PACKED))
+assert "no data that can be read" in unpacked(packed((PAGE, b"{}", PACKED), ("DataModel", inner, STORED)), extract)
 print("ok")

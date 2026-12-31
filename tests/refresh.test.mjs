@@ -325,6 +325,20 @@ test('the design of a report is read outside the website, and one that is too la
   await assert.rejects(openReport(again), e => e.code === 'SEMANTIC' && /larger than 20 MB/.test(e.message));
 });
 
+test('the theme counts for the size of a design, because every visual takes a copy of it', async () => {
+  const { openReport } = await import('../src/engine/pool.mjs'), place = path.join(home, 'themed'), put = (name, value) => { const f = path.join(place, 'report', name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(value)); };
+  const charts = n => { for (let i = 0; i < n; i++) put(`definition/pages/p/visuals/v${i}/visual.json`, { name: 'v' + i, position: { x: 0, y: 0, width: 10, height: 10 }, visual: { visualType: 'columnChart', query: { queryState: { Category: { projections: [{ field: { Column: { Expression: { SourceRef: { Entity: 'Product' } }, Property: 'Name' } }, queryRef: 'Product.Name' }] } } } } }); };
+  fs.cpSync(dir, place, { recursive: true });
+  put('definition/report.json', { resourcePackages: [{ name: 'RegisteredResources', type: 'RegisteredResources', items: [{ name: 'T.json', path: 'T.json', type: 'CustomTheme' }] }], themeCollection: { customTheme: { name: 'T.json', type: 'RegisteredResources' } } });
+  put('StaticResources/RegisteredResources/T.json', { name: 'T', visualStyles: { '*': { '*': { general: [{ text: 'x'.repeat(1e6) }] } } } });
+  charts(3);
+  const report = await openReport(place);
+  assert.equal(report.definition.browser.pages[0].visuals[2].o.general[0].text.length, 1e6);
+  report.close();
+  charts(40);
+  await assert.rejects(openReport(place), e => e.code === 'SEMANTIC' && /with its theme/.test(e.message));
+});
+
 test('a refused version does not answer for the one that comes after it', async () => {
   const { openReport } = await import('../src/engine/pool.mjs'), place = path.join(home, 'place'), big = path.join(place, 'report', 'definition', 'big.json');
   const role = filter => { const { model } = JSON.parse(fs.readFileSync(path.join(dir, 'model.json'), 'utf8')); fs.writeFileSync(path.join(place, 'model.json'), JSON.stringify({ model: { ...model, roles: [{ name: 'R', modelPermission: 'read', tablePermissions: [{ name: 'Product', filterExpression: filter }] }] } })); };
@@ -338,10 +352,15 @@ test('a refused version does not answer for the one that comes after it', async 
 });
 
 test('who is in a role counts at the moment when a new version goes live', async () => {
-  const { adoptVersion } = await import('../src/server/reports.mjs'), folder = path.join(home, 'late'), live = path.join(DATA, 'reports', 'late', 'v1');
+  const { adoptVersion, inTurn } = await import('../src/server/reports.mjs'), folder = path.join(home, 'late'), live = path.join(DATA, 'reports', 'late', 'v1');
   fs.cpSync(dir, folder, { recursive: true }); fs.mkdirSync(path.dirname(live), { recursive: true });
-  let open;
-  await assert.rejects(adoptVersion(folder, { id: 'late', name: 'Late' }, () => { open = globalThis.__openpbiReports.has(live); return ['North']; }), /no longer has the role North/);
+  let open, end;
+  inTurn('late', () => new Promise(r => { end = r; })); // an upload of the same report that still runs
+  const adopted = adoptVersion(folder, { id: 'late', name: 'Late' }, () => { open = globalThis.__openpbiReports.has(live); return ['North']; });
+  await new Promise(r => setImmediate(r));
+  assert.ok(fs.existsSync(folder), 'one version of a report after the other');
+  end();
+  await assert.rejects(adopted, /no longer has the role North/);
   assert.equal(open, true, 'asked after the version was opened, not before');
 });
 

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { count, over } from './limits.mjs';
 import { mailReady, sendMail, siteUrl } from './mail.mjs';
-import { coverFile, getReport, importReport, readInfo, rolesOf, ROOT, UserError } from './reports.mjs';
+import { coverFile, getReport, importReport, inTurn, readInfo, rolesOf, ROOT, UserError } from './reports.mjs';
 import { all, brand, HOME, log, one, run } from './store.mjs';
 
 const MONTH = 30 * 864e5, RANK = { viewer: 1, editor: 2 };
@@ -104,14 +104,6 @@ export const publish = (user, file, name, where, tell) => inTurn(JSON.stringify(
     throw e;
   }
 });
-// Work with the same key runs one after the other, also when the one before it failed.
-const turns = globalThis.__openpbiTurns ??= new Map();
-export function inTurn(key, work) {
-  const turn = (turns.get(key) ?? Promise.resolve()).then(work, work), done = () => { if (turns.get(key) === turn) turns.delete(key); };
-  turns.set(key, turn);
-  turn.then(done, done);
-  return turn;
-}
 // The roles that a new version must have. Asked when it goes live, and a report that lost its place meanwhile never does: it would turn up in the first workspace.
 export function rolesInUse(id) {
   if (!one('SELECT 1 AS yes FROM report WHERE id = ?', id)) throw new UserError('This report was removed meanwhile.');

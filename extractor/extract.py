@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 import duckdb
 from pbixray import PBIXRay
 
-MAX_FILE, MAX_UNPACKED, MAX_ENTRIES, MAX_MODEL = 100 * 2**20, 2**30, 20_000, 20 * 10**6
+MAX_FILE, MAX_UNPACKED, MAX_ENTRIES, MAX_DEPTH, MAX_MODEL = 100 * 2**20, 2**30, 20_000, 20, 20 * 10**6
 
 # Codes of the Tabular Object Model enums (Microsoft.AnalysisServices.Tabular documentation).
 # A code that is not listed stops the import: a guess could give wrong numbers or expose rows.
@@ -47,6 +47,7 @@ def ident(name):
 
 
 def unpack_report(pbix, out):
+    """The pages, pictures and custom visuals go to out/report. Returns the data, as a file of its own."""
     if pbix.stat().st_size > MAX_FILE:
         raise Refused(f"The file is larger than {MAX_FILE // 2**20} MB.")
     try:
@@ -63,15 +64,31 @@ def unpack_report(pbix, out):
                           "PBIR format, and upload it again.")
         if "DataModel" not in names:
             raise Refused("This file has no imported data. Refresh it in Desktop, save, and upload it again.")
+        # A part can give a wrong size for itself, so each is unpacked in pieces and up to that size. Python does that only for these two ways of packing, and Desktop uses no other.
+        if any(i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for i in infos) or z.getinfo("DataModel").compress_type != zipfile.ZIP_STORED:
+            raise Refused("This file is packed in a way that Power BI Desktop does not use. Save it in Desktop, and upload it again.")
+
+        def unpack(part, target):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(part) as source, open(target, "wb") as to:
+                shutil.copyfileobj(source, to, 2**16)
+
         for i in infos:
             if i.is_dir() or not i.filename.startswith(("Report/definition/", "Report/StaticResources/", "Report/CustomVisuals/")):
                 continue
             parts = PurePosixPath(i.filename).parts
-            if any(p in ("..", ".") or "\\" in p or ":" in p for p in parts):
+            if len(parts) > MAX_DEPTH or any(p in ("..", ".") or "\\" in p or ":" in p for p in parts):
                 raise Refused("The file contains an unsafe path.")
-            target = out.joinpath("report", *parts[1:])
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(z.read(i))
+            unpack(i, out.joinpath("report", *parts[1:]))
+        unpack("DataModel", out / "DataModel")
+    return out / "DataModel"
+
+
+def open_data(file):
+    """The reader opens a zip by itself, without any limit for what is in it. Saved data is never one."""
+    if zipfile.is_zipfile(file):
+        raise Refused("This file has no data that can be read. Refresh it in Desktop, save, and upload it again.")
+    return PBIXRay(str(file))
 
 
 def find_project(source):
@@ -332,10 +349,10 @@ def extract(pbix, target):
             report, project = find_project(pbix)
             data = copy_project(report, project, tmp)
         else:
-            unpack_report(pbix, tmp)
-            data = pbix
-        with PBIXRay(str(data)) as model:
+            data = unpack_report(pbix, tmp)
+        with open_data(data) as model:
             build(model, tmp, log, check_saved_data(model, project) if project else {})
+        (tmp / "DataModel").unlink(missing_ok=True)
         log["seconds"] = round(time.time() - started, 2)
         (tmp / "extract-log.json").write_text(json.dumps(log, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.rename(target)
@@ -350,7 +367,7 @@ if __name__ == "__main__":
     sys.stderr.reconfigure(encoding="utf-8")
     try:
         if sys.argv[1] == "--rows":
-            with PBIXRay(sys.argv[2]) as saved:
+            with open_data(sys.argv[2]) as saved:
                 build(saved, Path(sys.argv[3]), {"rows": {}})
             sys.exit()
         print(json.dumps(extract(Path(sys.argv[1]), Path(sys.argv[2])), ensure_ascii=False, indent=1))

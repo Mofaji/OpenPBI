@@ -132,6 +132,10 @@ export function loadDefinition(root, model) {
   const targets = ordered.filter(({ page }) => page.type === 'Drillthrough' || page.pageBinding?.type === 'Drillthrough').flatMap(({ page }) =>
     (page.pageBinding?.parameters ?? []).map(p => ({ page: page.name, name: page.displayName, field: readField(p.fieldExpr, {}, model) })));
 
+  // Every visual and page takes a copy of what the theme says about it, so a small file can become a design that no browser can hold. The largest of 48 real reports has 4 MB.
+  let weight = 0;
+  const weigh = (part, ...more) => { if ((weight += JSON.stringify([part, more]).length) > 30e6) throw Object.assign(new Error('The design of its pages is larger than 30 MB with its theme.'), { code: 'SEMANTIC' }); return part; };
+
   const server = {}; // page -> visual -> what the query service needs
   const slicerKeys = {}; // page/visual -> selection key
   const renamed = {}; // selection key -> { shown, hidden }: the choice was saved on another column than the one on screen
@@ -175,18 +179,17 @@ export function loadDefinition(root, model) {
       }
       if (own?.field !== undefined) browser.custom.slicers = slicers.filter(s => s.visual === v.name && s.field !== undefined).map(s => ({ key: s.key, field: s.field, chosen: readChoice(s.saved) ?? [] }));
       else if (own) Object.assign(browser, { slicerKey: own.key, selected: readChoice(own.saved) ?? [], ...(v.visual.objects?.selection?.some(e => e.properties?.strictSingleSelect?.expr?.Literal?.Value === 'true') && { forced: true }) });
-      return browser;
+      return weigh(browser, query?.fields, query?.bindings);
     });
     const paper = name => Object.assign({}, ...[...theme.styles.map(s => s.page?.['*']?.[name]?.[0]), page.objects?.[name]?.[0]?.properties].map(o => plain(o ?? {}, theme)));
     const wall = paper('background'), outside = paper('outspace'), around = blend(outside.color, outside.transparency ?? 0, '#FFFFFF');
     const picture = wall.image?.image;
-    return {
+    return { ...weigh({
       id: page.name, name: page.displayName, width: page.width, height: page.height, fit: page.displayOption ?? 'FitToPage',
       visible: page.visibility !== 'HiddenInViewMode' && page.type !== 'Tooltip', ...(page.type === 'Tooltip' && { tooltip: true }),
       background: blend(wall.color, wall.transparency ?? 100, around), // the page is as see-through as it says, on the colour around it
       ...(picture?.url && { image: { url: picture.url, scaling: picture.scaling } }),
-      visuals: shown,
-    };
+    }), visuals: shown };
   });
 
   return {

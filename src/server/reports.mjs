@@ -105,30 +105,44 @@ const nextVersion = home => 'v' + (1 + Math.max(0, ...fs.readdirSync(home).map(d
 // When Desktop last refreshed the rows that were read into this folder, if the file says so: { refreshed }
 export const desktopRefresh = folder => { const { refreshed } = JSON.parse(fs.readFileSync(path.join(folder, 'sources.json'), 'utf8')); return refreshed && { refreshed }; };
 
+// Work with the same key runs one after the other, also when the one before it failed.
+const turns = globalThis.__openpbiTurns ??= new Map();
+export function inTurn(key, work) {
+  const turn = (turns.get(key) ?? Promise.resolve()).then(work, work), done = () => { if (turns.get(key) === turn) turns.delete(key); };
+  turns.set(key, turn);
+  turn.then(done, done);
+  return turn;
+}
+
+// The reader works in a folder like this, and leaves it behind when it is stopped halfway.
+const sweep = home => Promise.all(fs.readdirSync(home).filter(f => f.startsWith('.import-')).map(f => fs.promises.rm(path.join(home, f), { recursive: true, force: true, maxRetries: 3 })));
+
 // PBIX, .pbip or project folder on disk -> next version of report `id`, made live.
 // needs(): roles that people are in, which the new version must have too. tell({ text, percent }) hears how far it is.
-export async function importReport(file, name, id, { needs = () => [], tell = () => {} } = {}) {
+export const importReport = (file, name, id, { needs = () => [], tell = () => {} } = {}) => inTurn(id, async () => {
   const home = path.join(ROOT, id);
   fs.mkdirSync(home, { recursive: true });
+  await sweep(home);
   const live = nextVersion(home);
   try {
     const work = promisify(execFile)(PYTHON, [path.join(/* turbopackIgnore: true */ process.cwd(), 'extractor', 'extract.py'), file, path.join(home, live)], { env: ownEnv(), timeout: 120_000, windowsHide: true, maxBuffer: 1e7 });
     work.child.stdout.on('data', text => { const [, n, all] = /@(\d+) (\d+)\s*$/.exec(text) ?? []; if (n) tell({ text: `Reading table ${n} of ${all}`, percent: 90 * (n - 1) / all }); });
     await work;
   } catch (e) {
+    await sweep(home);
     if (!fs.readdirSync(home).length) fs.rmdirSync(home);
     if (e.code === 2) throw new UserError(e.stderr.trim().replace(/^Refused: /, ''));
     throw e.killed ? new UserError('Reading this file took longer than 2 minutes.') : e;
   }
   tell({ text: 'Opening the report', percent: 92 });
   return makeLive({ id, name, live, ...desktopRefresh(path.join(home, live)), published: new Date().toISOString() }, needs);
-}
+});
 // The finished folder of a version that came from GitHub becomes the next version. info: { id, name, refreshed }
-export function adoptVersion(folder, info, needs) {
+export const adoptVersion = (folder, info, needs) => inTurn(info.id, () => {
   const home = path.join(ROOT, info.id), live = nextVersion(home);
   move(folder, path.join(home, live));
   return makeLive({ ...info, live, published: new Date().toISOString() }, needs);
-}
+});
 async function makeLive(info, needs) {
   const { id, live } = info, home = path.join(ROOT, id);
   // A version that does not open, or that would show people more than before, never goes live. The one before it stays.
@@ -140,7 +154,7 @@ async function makeLive(info, needs) {
     // The next version gets the same folder name, so no process may keep this one open.
     await open.get(path.join(home, live))?.then(r => r.engine.close(), () => {});
     open.delete(path.join(home, live));
-    fs.rmSync(path.join(home, live), { recursive: true, force: true, maxRetries: 3 });
+    await fs.promises.rm(path.join(home, live), { recursive: true, force: true, maxRetries: 3 });
     if (!fs.readdirSync(home).length) fs.rmdirSync(home);
     if (e instanceof UserError) throw e;
     console.error(e);
