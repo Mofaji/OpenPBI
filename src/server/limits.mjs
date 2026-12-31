@@ -21,11 +21,19 @@ export function inTurn(key, work) {
   return turn;
 }
 
-// The website does all its work in one thread. With `await pause(person)` between the pieces of long work for one person, everybody else gets a turn after every 30 ms of it.
+// The website does all its work in one thread. With `await pause(person)` between the pieces of long work for one person, everybody else gets their turns after every 30 ms of it.
 const began = globalThis.__openpbiBegan ??= new Map(); // person -> when work for them began in this round of the event loop
+const others = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); }; // a request takes several rounds. When nobody else is there, twenty of them take no time.
 export function pause(person) {
   if (!began.has(person)) { began.set(person, performance.now()); setImmediate(() => began.delete(person)); }
-  else if (performance.now() - began.get(person) > 30) return inTurn(`pause ${person}`, () => new Promise(setImmediate)); // all the work of this person waits together
+  else if (performance.now() - began.get(person) > 30) return inTurn(`pause ${person}`, others); // all the work of this person waits together
+}
+
+// The same for a page, which is made after the code that asks for it: resolves when the page before it was sent to this person, so they have one in memory and not a hundred.
+// onSent(done) gets the function to call when this one was sent. One that hangs holds up the next for a few seconds.
+export function afterSent(person, onSent, most = 5000) {
+  const sent = new Promise(onSent);
+  return new Promise(go => { inTurn(`page ${person}`, async () => { await others(); go(); await Promise.race([sent, new Promise(late => setTimeout(late, most).unref())]); }); });
 }
 
 // Everybody shares the memory of the website, so what one person has under way takes a limited part of it: questions without an answer, and the rows for them.

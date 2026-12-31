@@ -208,6 +208,28 @@ test('the texts of many rows are made in pieces, so that nobody else waits for t
   } finally { on = false; }
 });
 
+test('long work for one person lets others through, also when their request needs many steps', async () => {
+  const { pause } = await import('../src/server/limits.mjs'), busy = ms => { for (const end = performance.now() + ms; performance.now() < end;); };
+  let pieces = 0;
+  const work = (async () => { for (; pieces < 25; pieces++) { await pause('ana'); busy(40); } })();
+  await new Promise(setImmediate);
+  const before = pieces;
+  for (let step = 0; step < 15; step++) await new Promise(setImmediate);
+  assert.ok(pieces - before <= 3, `${pieces - before} pieces of work in the meantime`);
+  await work;
+});
+
+test('the large pages of one person are made one after the other, and one that hangs does not hold up the rest', async () => {
+  const { afterSent } = await import('../src/server/limits.mjs'), made = [], page = (person, name, most) => { let sent; afterSent(person, done => { sent = done; }, most).then(() => made.push(name)); return sent; }, wait = ms => new Promise(r => setTimeout(r, ms));
+  const first = page('ana', 'a1'), second = page('ana', 'a2', 100), gone = page('ana', 'a3'), last = page('ana', 'a4');
+  page('ben', 'b1');
+  gone(); // this reader left before the page was made
+  await wait(50); assert.deepEqual(made, ['a1', 'b1']);
+  first(); await wait(50); assert.deepEqual(made, ['a1', 'b1', 'a2']);
+  await wait(150); assert.deepEqual(made, ['a1', 'b1', 'a2', 'a3', 'a4']);
+  second(); last();
+});
+
 test('many measures that each pick another one are looked at in pieces', async () => {
   const names = Array.from({ length: 600 }, (_, i) => 'M' + i), choice = { table: 'P', column: 'N' }, picks = { model: { tables: [{ name: 'P', columns: [{ name: 'N', dataType: 'int64' }] }, { name: 'T', measures: names.map(name => ({ name, expression: `SWITCH(SELECTEDVALUE(P[N], 1), ${names.map((n, i) => `${i}, [${n}]`).join(', ')})` })) }] } };
   const visual = query({ fields: names.map(measure => ({ measure })), filters: names.map(() => ({ op: 'In', fields: [choice], values: [[1]] })) }), engine = { bim: picks, personal: false, as: () => ({ query: async dax => ({ rows: [[/"v"/.test(dax) ? 1n : 5]] }) }) };
