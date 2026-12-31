@@ -4,7 +4,7 @@ import { dateToSerial, format as excelFormat } from 'numfmt';
 import { tidy } from '../visuals/style.js';
 import { isPicture, publicField, subtotals } from './definition.mjs';
 
-const CACHE = 4000;
+const CACHE = 4000, BYTES = 32e6; // how many answers a report keeps in memory, and how much of them; the file of the slow ones has the same limit
 
 export class Unsupported extends Error {}
 
@@ -204,17 +204,26 @@ const pack = (k, v) => typeof v === 'bigint' ? { $n: String(v) } : v;
 const packRow = row => row.map(v => v instanceof Date ? { $d: v.getTime() } : v);
 const unpack = (k, v) => v?.$n !== undefined ? BigInt(v.$n) : v?.$d !== undefined ? new Date(v.$d) : v;
 const PATIENT = 180_000; // the longest a query may run, during the warm-up after publishing
-export function loadAnswers(file) {
-  const cache = new Map();
+export function loadAnswers(file, cache = new Map()) {
+  if (fs.statSync(file, { throwIfNoEntry: false })?.size > 2 * BYTES) fs.rmSync(file); // from before there was a limit
   if (fs.existsSync(file)) for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     try {
       const { dax, rows } = JSON.parse(line, unpack);
       const answer = rows ? Promise.resolve({ rows }) : Promise.reject(new Error('Interrupted during the warm-up'));
       answer.catch(() => {});
+      weights.set(answer, weigh(rows));
       cache.set(dax, answer);
     } catch { /* a line cut off by a crash */ }
   }
+  trim(cache);
   return cache;
+}
+const weights = new WeakMap(); // answer -> its bytes, about as many as it takes in memory
+const weigh = rows => rows?.reduce((n, row) => row.reduce((n, v) => n + 40 + (typeof v === 'string' ? 2 * v.length : 0), n + 100), 0) ?? 0;
+// What was not asked for the longest goes first.
+function trim(cache) {
+  let count = 0, bytes = 0;
+  for (const [key, answer] of [...cache].reverse()) { const own = key.length + (weights.get(answer) ?? 0); if (count === CACHE || bytes + own > BYTES) cache.delete(key); else { count++; bytes += own; } }
 }
 // While a question runs: promise -> who waits for it. It is dropped when the browsers of all of them are gone.
 const waiting = new WeakMap();
@@ -224,16 +233,18 @@ function ask({ engine, cache, answers, who, by, signal }, dax, timeout = 60_000)
   if (signal?.aborted) return Promise.reject(new Error('Cancelled: nobody waits for this answer'));
   const shared = who.unrestricted && !engine.personal, key = shared ? dax : JSON.stringify([engine.personal ? who.user : null, who.unrestricted ? null : [...who.roles].sort(), dax]);
   if (ends.get(cache.get(key)) <= Date.now()) cache.delete(key);
-  if (!cache.has(key)) {
-    if (cache.size >= CACHE) cache.delete(cache.keys().next().value);
-    const people = new Set(by ? [by] : []), stop = new AbortController(), started = Date.now(), result = engine.as(who).query(dax, { timeout, by: people, signal: stop.signal });
+  let answer = cache.get(key);
+  if (answer) { cache.delete(key); cache.set(key, answer); } // to the end of the list
+  else {
+    const people = new Set(by ? [by] : []), stop = new AbortController(), started = Date.now(), result = answer = engine.as(who).query(dax, { timeout, by: people, signal: stop.signal });
     waiting.set(result, { people, stop, count: 0 });
-    const keep = rows => { if (shared && answers && Date.now() - started > 400) fs.appendFileSync(answers, JSON.stringify({ dax, rows }, pack) + '\n'); };
+    const keep = rows => { if (shared && answers && Date.now() - started > 400 && !(fs.statSync(answers, { throwIfNoEntry: false })?.size > BYTES)) fs.appendFileSync(answers, JSON.stringify({ dax, rows }, pack) + '\n'); };
     cache.set(key, result);
+    trim(cache);
     result.finally(() => waiting.delete(result)).catch(() => {});
-    result.then(({ rows, lasts }) => { if (lasts) ends.set(result, (Math.floor(started / lasts) + 1) * lasts); else keep(rows.map(packRow)); }, e => { if ((timeout >= PATIENT && /interrupt/i.test(e.message)) || /too large/.test(e.message)) keep(null); else cache.delete(key); });
+    result.then(({ rows, lasts }) => { weights.set(result, weigh(rows)); trim(cache); if (lasts) ends.set(result, (Math.floor(started / lasts) + 1) * lasts); else keep(rows.map(packRow)); }, e => { if ((timeout >= PATIENT && /interrupt/i.test(e.message)) || /too large/.test(e.message)) keep(null); else if (cache.get(key) === result) cache.delete(key); });
   }
-  const answer = cache.get(key), open = waiting.get(answer);
+  const open = waiting.get(answer);
   if (open) {
     open.count++;
     if (by && open.people.size) open.people.add(by);

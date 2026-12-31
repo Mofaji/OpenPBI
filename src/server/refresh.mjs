@@ -19,7 +19,7 @@ const script = name => path.join(/* turbopackIgnore: true */ HERE, 'scripts', na
 // Slow answers are calculated once, after an import, a refresh or an update of OpenPBI.
 export const prepare = id => new Promise(done => execFile(process.execPath, [script('warm.mjs'), id], { env: { ...ownEnv(), OPENPBI_WORKERS: '1' }, windowsHide: true, timeout: 3600_000 }, e => {
   if (e) console.error(`Preparing ${id} failed: ${e.code ?? e.signal}`);
-  getReport(id).then(report => loadAnswers(report.answers).forEach((answer, dax) => report.cache.set(dax, answer))).catch(() => {}).finally(done);
+  getReport(id).then(report => loadAnswers(report.answers, report.cache)).catch(() => {}).finally(done);
 }));
 
 // Runs the loader. It gets passwords through its input, not on the command line.

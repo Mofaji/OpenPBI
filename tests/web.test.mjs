@@ -7,7 +7,7 @@ import path from 'node:path';
 import { readModel } from '../src/engine/tmdl.mjs';
 import { bodyOf, filesOf, jsonOf } from '../src/server/body.mjs';
 import { loadDefinition, parseLiteral, readFilter, shade } from '../src/server/definition.mjs';
-import { conditions, daxLiteral, filtersDax, formatValue, queryVisual, rowsDax, pickOf } from '../src/server/query.mjs';
+import { conditions, daxLiteral, filtersDax, formatValue, loadAnswers, queryVisual, rowsDax, pickOf } from '../src/server/query.mjs';
 import { fill, pictureIn } from '../src/visuals/style.js';
 import { PROJECT_FILE } from '../src/app/post.js';
 
@@ -171,6 +171,27 @@ test('a question ends when nobody waits for it any more, and not before', async 
   asked[1].ok({ rows: [[1]] });
   assert.deepEqual([await again, await short, asked.length], ['answer', 'answer', 2]);
   assert.match(await ask('eli', AbortSignal.abort()) , /answer|Cancelled/);
+});
+
+test('answers take a limited amount of memory and disk, and what people use stays', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-answers-')), file = name => path.join(dir, name), megabyte = 'x'.repeat(500_000), asked = [], visual = query({ fields: [{ measure: 'M' }], slicers: [{ key: 's', fields: [field('n')], saved: [] }] });
+  const report = (wait, more) => ({ engine: { bim, personal: false, as: () => ({ query: async dax => { asked.push(dax); if (wait) await new Promise(r => setTimeout(r, wait)); return { rows: [[megabyte]] }; } }) }, cache: new Map(), who: { unrestricted: true }, ...more });
+  const ask = (r, n) => queryVisual(r, visual, { selections: { s: [[n]] } }), again = async (r, n) => { const before = asked.length; await ask(r, n); return asked.length > before; };
+  try {
+    const quick = report(0);
+    for (let n = 0; n <= 100; n++) { await ask(quick, n); await ask(quick, 0); } // everyone sees number 0, the first page
+    assert.ok(quick.cache.size > 20 && quick.cache.size <= 32, `${quick.cache.size} answers of 1 MB`);
+    assert.deepEqual([await again(quick, 0), await again(quick, 100), await again(quick, 1)], [false, false, true]);
+    fs.writeFileSync(file('small'), ''); fs.writeFileSync(file('full'), Buffer.alloc(33e6, '\n'));
+    await Promise.all(['small', 'full'].map(name => ask(report(450, { answers: file(name) }), 1)));
+    await new Promise(setImmediate);
+    assert.deepEqual([fs.statSync(file('small')).size > 5e5, fs.statSync(file('full')).size], [true, 33e6]);
+    fs.writeFileSync(file('many'), Array.from({ length: 50 }, (_, i) => JSON.stringify({ dax: 'q' + i, rows: [[megabyte]] })).join('\n'));
+    const kept = [...loadAnswers(file('many')).keys()];
+    assert.ok(kept.length <= 32 && kept.at(-1) === 'q49', `${kept.length} kept`);
+    fs.writeFileSync(file('huge'), ''); fs.truncateSync(file('huge'), 65e6);
+    assert.deepEqual([loadAnswers(file('huge')).size, fs.existsSync(file('huge'))], [0, false]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the words of a role are read in any case, as Power BI does', () => {
