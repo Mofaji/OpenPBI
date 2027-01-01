@@ -491,9 +491,12 @@ function readVisual(v, theme, model, packages) {
   const roleOf = role => fields.flatMap((f, i) => f.role === role && isGroup(f) ? [i] : []);
   const levels = []; // extra, coarser groupings: totals and subtotals
   if (type === 'tableEx' && o('total').totals !== false && fields.some(f => !isGroup(f))) levels.push([]);
+  const bare = []; // the fields of a matrix that the report wants no total over: all of its rows or columns, or single levels of them
   if (type === 'pivotTable') {
-    const { rowSubtotals = true, columnSubtotals = true } = o('subTotals');
-    levels.push(...subtotals(fields, fields.flatMap((f, i) => isGroup(f) && !f.closed ? [i] : []), { rowSubtotals, columnSubtotals }));
+    const sums = o('subTotals'), off = i => browser.o?.subTotals?.some(e => e.col === i && e.levelSubtotalEnabled === false);
+    bare.push(...fields.flatMap((f, i) => f.role === 'Rows' && (sums.rowSubtotals === false || sums.perRowLevel === true && off(i)) || f.role === 'Columns' && (sums.columnSubtotals === false || sums.perColumnLevel === true && off(i)) ? [i] : []));
+    if (bare.length) browser.bare = bare;
+    levels.push(...subtotals(fields, fields.flatMap((f, i) => isGroup(f) && !f.closed ? [i] : []), bare));
   }
   // The lines of a combo chart are not split by the legend of its columns, and a chart with a legend is sorted by the measure of the whole category.
   if ((/ComboChart$/.test(type) || data?.includes('Category') && !/^(scatter|pie|donut)|map$/i.test(type) && sortAt >= 0 && !isGroup(fields[sortAt])) && fields.some(f => f.role === 'Series')) levels.push(fields.flatMap((f, i) => isGroup(f) && !f.closed && ['Category', 'Rows'].includes(f.role) ? [i] : []));
@@ -507,14 +510,14 @@ function readVisual(v, theme, model, packages) {
   // A slicer from one value to another only needs the lowest and the highest.
   const range = type === 'slicer' && ['Between', 'Before', 'After', 'RelativeDatePicker'].includes(o('data').mode) && fields.length > 0 && ['int64', 'double', 'decimal', 'dateTime'].includes(fields[0].type);
   if (range) browser.range = true;
-  return { browser, query: { type, fields: needsData ? fields : [], bindings, sort, levels, limit, parameters, ...(range && { range }), ...(type === 'kpi' && { last: true }), /* it shows its last row, so that one has to come */ ...(type === 'pivotTable' && { totals: { rowSubtotals: o('subTotals').rowSubtotals ?? true, columnSubtotals: o('subTotals').columnSubtotals ?? true } }) } };
+  return { browser, query: { type, fields: needsData ? fields : [], bindings, sort, levels, limit, parameters, ...(range && { range }), ...(type === 'kpi' && { last: true }), /* it shows its last row, so that one has to come */ ...(type === 'pivotTable' && { bare }) } };
 }
 
-// The groupings of a matrix that its totals need, for the levels that are open.
-export function subtotals(fields, open, { rowSubtotals, columnSubtotals }) {
+// The groupings of a matrix that its totals need, for the levels that are open. bare: the fields without a total over their values.
+export function subtotals(fields, open, bare) {
   const [rows, columns] = ['Rows', 'Columns'].map(role => open.filter(i => fields[i].role === role)), out = [];
-  for (let r = rows.length; r >= 0; r--) for (const c of new Set([columns.length, ...(columnSubtotals && columns.length ? [0] : [])])) {
-    if (r === 0 && rows.length && !rowSubtotals) continue;
+  for (let r = rows.length; r >= 0; r--) for (let c = columns.length; c >= 0; c--) {
+    if (r === 0 && bare.includes(rows[0]) || bare.includes(columns[c])) continue; // the other groups of rows show their value when they are closed
     if (r !== rows.length || c !== columns.length) out.push([...rows.slice(0, r), ...columns.slice(0, c)]);
   }
   return out;

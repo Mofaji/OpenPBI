@@ -170,7 +170,7 @@ export function rowsDax(bim, query, { filters, tests, within = [], picked }, ope
     order.push([columnRef(key), descending]);
   };
   // A matrix that is cut shall have whole rows, so its columns come last here. The browser puts both into their saved order.
-  const matrix = !!query.totals, saved = f => query.sort.find(s => sameField(s.field, f));
+  const matrix = !!query.bare, saved = f => query.sort.find(s => sameField(s.field, f));
   for (const s of query.sort) if (!matrix || !isGroup(s.field)) sortBy(s.field, s.descending);
   for (const f of (matrix ? open.toSorted((a, b) => (query.fields[b].role === 'Rows') - (query.fields[a].role === 'Rows')) : open).map(i => query.fields[i])) if (matrix || !saved(f)) sortBy(f, !!saved(f)?.descending); // ties, and everything when no order was saved
   if (query.last) for (const o of order) o[1] = !o[1]; // the end of the rows: ask for them from there, answerOf turns them back
@@ -434,8 +434,8 @@ async function answerOf(report, saved, state = {}, timeout) {
       rows,
     };
   };
-  const levels = !view ? query.levels ?? [] : query.totals ? subtotals(query.fields, open, query.totals) : [];
+  const levels = !view ? query.levels ?? [] : query.bare ? subtotals(query.fields, open, query.bare) : [];
   const [props, main, ...rest] = await Promise.all([Promise.all(once), query.fields.length ? level(open) : { rows: [] }, ...levels.map(level)]);
   return { ...lasts(), ...(sort && { sort }), ...(lost && { lost }), props: Object.fromEntries(props.flat()), ...main, ...(rest.length && { levels: rest.map((r, i) => ({ open: levels[i], rows: r.rows, ...(r.more && { more: true }) })) }), ...(fields && { fields }),
-    ...(query.totals && query.sort.some(s => !isGroup(s.field)) && { scattered: true }) }; // a matrix by value: the cells that are left out can be anywhere
+    ...(query.bare && query.sort.some(s => !isGroup(s.field)) && { scattered: true }) }; // a matrix by value: the cells that are left out can be anywhere
 }

@@ -384,12 +384,15 @@ section.warn { margin: 14px 0 18px; } section.warn p { margin: 0; } .warn captio
   background-size: 8px 8px; background-position: right 15px center, right 8px center; background-repeat: no-repeat; }
 .visual .scroll { overflow: auto; scrollbar-width: thin; } /* the charts keep 13 pixels for it */
 .visual table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; margin-left: 1px; }
-.visual th { font-weight: 400; position: sticky; top: 0; }
+/* The header and the total of a table stay in view as a whole. --paper: the colour of the visual when it has one of its own, so that nothing shines through while the rows move. */
+.visual thead, .visual tfoot { position: sticky; z-index: 1; background: var(--paper); }
+.visual thead { top: 0; }
+.visual tfoot { bottom: 0; }
+.visual th { font-weight: 400; position: relative; }
 /* Desktop keeps a strip under every header for the sort arrow. */
 .visual th::after { content: ''; display: block; height: calc(1em - 4.7px); }
 .visual th[aria-sort]::before { content: ''; position: absolute; left: 4px; bottom: calc(var(--row) + .2em); width: .72em; height: .38em; background: currentColor; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .visual th[aria-sort=descending]::before { clip-path: polygon(0 0, 100% 0, 50% 100%); }
-.visual tfoot td { position: sticky; bottom: -1px; } /* -1: on a fraction of a pixel the row behind would show below it */
 .visual th, .visual td { vertical-align: top; overflow: hidden; text-overflow: ellipsis; }
 /* A picture that is lower than its row sits in the middle. */
 .visual td:has(> img) { vertical-align: middle; }
@@ -474,11 +477,9 @@ section.warn { margin: 14px 0 18px; } section.warn p { margin: 0; } .warn captio
 .visual .relative :is(select, input) { height: 26px; min-width: 0; padding-left: 6px; border: 1px solid #e6e6e6; border-radius: 0; font-size: 11.5px; color: inherit; background-color: #fff; }
 .visual .relative p { display: flex; align-items: center; gap: 5px; margin: 7px 0 0; }
 .visual .matrix { table-layout: auto; margin-left: 0; }
-.visual .matrix tbody th { position: static; text-align: left; }
-.visual .matrix tr.sum > * { position: sticky; bottom: -1px; }
-.visual .matrix thead tr:not(:last-child) th::after, .visual .matrix tbody th::after { display: none; }
+.visual .matrix thead tr:not(:last-child) th::after, .visual .matrix :is(tbody, tfoot) th::after { display: none; }
 .visual .fold { width: 14px; height: 14px; line-height: 11px; margin: 1px 5px 1px 0; vertical-align: middle; border: 1px solid #8a8886; text-align: center; font-size: 11px; }
-.visual .fold.new { display: inline-grid; place-items: center; width: 10px; height: 10px; margin: 0 11px 0 7px; border-radius: 2px; border-color: #a19f9d; color: #605e5c; font: 11px/1 Arial, sans-serif; vertical-align: 0; }
+.visual .fold.new { display: inline-grid; place-items: center; width: 8px; height: 8px; margin: 0 8.5px 0 1.5px; border-radius: 1px; border-color: #767676; color: #616161; font: 8px/1 Arial, sans-serif; vertical-align: 1.5px; }
 .visual .tree { width: 100%; height: 100%; overflow: auto; scrollbar-width: none; user-select: none; }
 .visual .tree-head { position: sticky; top: 0; z-index: 1; }
 .visual .up { position: absolute; right: 6px; top: 6px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid #8a8886; background: #fff; }

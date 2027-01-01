@@ -142,9 +142,12 @@ test('what a slicer was saved with, and what it asks for', () => {
 });
 
 test('the totals of a matrix', () => {
-  const fields = ['Rows', 'Rows', 'Columns', 'Values'].map(role => ({ role })), on = { rowSubtotals: true, columnSubtotals: true };
-  assert.deepEqual(subtotals(fields, [0, 1, 2], on), [[0, 1], [0, 2], [0], [2], []]);
-  assert.deepEqual(subtotals(fields, [0, 1, 2], { rowSubtotals: false, columnSubtotals: false }), [[0, 2]]);
+  const fields = ['Rows', 'Rows', 'Columns', 'Values'].map(role => ({ role }));
+  assert.deepEqual(subtotals(fields, [0, 1, 2], []), [[0, 1], [0, 2], [0], [2], []]);
+  assert.deepEqual(subtotals(fields, [0, 1, 2], [0, 1, 2]), [[0, 2]], 'a closed group has its value also without totals');
+  const two = ['Rows', 'Columns', 'Columns', 'Values'].map(role => ({ role }));
+  assert.deepEqual(subtotals(two, [0, 1, 2], []), [[0, 1], [0], [1, 2], [1], []], 'every group of columns has a total');
+  assert.deepEqual([subtotals(two, [0, 1, 2], [1]), subtotals(two, [0, 1, 2], [2])], [[[0, 1], [1, 2], [1]], [[0], [1, 2], []]], 'the report can leave out the total over the values of one field');
 });
 
 test('the row headers of a matrix take the row colours only when two colours take turns', () => {
@@ -350,11 +353,60 @@ test('a cell of a matrix that was not loaded says so, a blank one stays blank', 
   assert.deepEqual(drawn({ more: true, scattered: true, levels: [{ ...levels[0], rows: levels[0].rows.slice(1), more: true }, ...levels.slice(1)] }), ['1|…|3|…', '5|6|…|50', '10|20|60|90', note], 'a total as well');
 });
 
-test('in a matrix sorted by a value only the total is bold, every value keeps its rules, and the total covers the rows behind it', () => {
+test('in a matrix sorted by a value only the total is bold, and every value keeps its rules', () => {
   const fields = [{ role: 'Rows', label: 'Product', type: 'string' }, { role: 'Values', label: 'Units' }], rule = { $rules: [{ when: { op: 'Comparison', sign: 1, left: { $b: 0, row: true }, right: 10 }, then: '#00ff00' }] }, row = (p0, n) => ({ ...(p0 && { p0, t0: p0 }), p1: n, t1: String(n), b0: n });
-  const html = draw('Matrix', { fields, rows: [row('A', 5), row('B', 20)], levels: [{ open: [], rows: [row('', 25)] }] }, { v: { sorted: { field: 1, descending: true } }, o: { values: [{ only: 'values', backColor: rule }] }, theme: { ...look, background: '#fffffe' } });
+  const html = draw('Matrix', { fields, rows: [row('A', 5), row('B', 20)], levels: [{ open: [], rows: [row('', 25)] }] }, { v: { sorted: { field: 1, descending: true } }, o: { values: [{ only: 'values', backColor: rule }] } });
   const told = [...html.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(1).map(([, tr]) => [...tr.matchAll(/<t[hd][^>]* style="([^"]*)"[^>]*>(?:<[^>]*>)*([^<]*)/g)].map(([, css, text]) => [text, /font-weight:700/.test(css), /background:(#\w+)/.exec(css)?.[1]]));
-  assert.deepEqual(told, [[['B', false, undefined], ['20', false, '#00ff00']], [['A', false, undefined], ['5', false, undefined]], [['Total', true, '#fffffe'], ['25', true, '#fffffe']]]);
+  assert.deepEqual(told, [[['B', false, undefined], ['20', false, '#00ff00']], [['A', false, undefined], ['5', false, undefined]], [['Total', true, undefined], ['25', true, undefined]]]);
+});
+
+// A drawn matrix as text, one list for every line: bold cells with *, the width of a header over several columns, and how far a name stands from the left.
+const linesOf = (html, far) => [...html.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(([, tr]) => [...tr.matchAll(/<(t[hd])([^>]*)>(.*?)<\/\1>/gs)].map(([, tag, about, inner]) => {
+  const text = inner.replace(/<button.*?<\/button>/g, '').replace(/<[^>]*>/g, ''), wide = +(/colSpan="(\d+)"/.exec(about)?.[1] ?? 1), from = +/padding-left:(\d+)px/.exec(about)?.[1] + (/class="[^"]*fold/.test(inner) ? 18 : 0);
+  return (text && /font-weight:700/.test(about) ? '*' : '') + text + (wide > 1 ? ' x' + wide : '') + (far && tag === 'th' && text && from ? ' @' + from : '');
+}));
+// Branches and kinds with an amount and a rate: the answer of the server with every level.
+const branches_ = (more = [], of = [['Ana', 'New', 600, 1.8], ['Ana', 'Old', 400, 1.2], ['Ben', 'New', 702, 0.7]]) => {
+  const cell = (amount, rate, branch, kind) => ({ ...(branch && { p0: branch, t0: branch }), ...(kind && { p1: kind, t1: kind }), p2: amount, t2: String(amount), p3: rate, t3: Math.round(rate * 100) + '%' }), fields = [{ role: 'Rows', label: 'Branch', type: 'string', active: true }, { role: 'Rows', label: 'Kind', type: 'string', active: true }, { role: 'Values', label: 'Amount' }, { role: 'Values', label: 'Rate' }];
+  return { fields: fields.slice(0, 4 - more.length), rows: of.map(([b, k, a, r]) => cell(a, r, b, k)), levels: [{ open: [0], rows: [cell(1000, 3, 'Ana'), cell(702, 0.7, 'Ben')] }, { open: [], rows: [cell(1702, 3.7)] }] };
+};
+
+test('every group of columns in a matrix ends with its total, as in Desktop', () => {
+  const fields = [{ role: 'Rows', label: 'Branch', type: 'string' }, { role: 'Columns', label: 'Day', type: 'dateTime' }, { role: 'Columns', label: 'Size', type: 'string' }, { role: 'Values', label: 'Amount' }], cell = (n, branch, day, size) => ({ ...(branch && { p0: branch, t0: branch }), ...(day && { p1: `2026-0${day}-01`, t1: day + '/1/2026' }), ...(size && { p2: size, t2: size }), p3: n, t3: String(n) });
+  const data = { fields, rows: [cell(1, 'Ana', 1, 'L'), cell(2, 'Ana', 1, 'S'), cell(4, 'Ana', 2, 'S')], levels: [{ open: [0, 1], rows: [cell(3, 'Ana', 1), cell(4, 'Ana', 2)] }, { open: [0], rows: [cell(7, 'Ana')] }, { open: [1, 2], rows: [cell(1, '', 1, 'L'), cell(2, '', 1, 'S'), cell(4, '', 2, 'S')] }, { open: [1], rows: [cell(3, '', 1), cell(4, '', 2)] }, { open: [], rows: [cell(7)] }] };
+  assert.deepEqual(linesOf(draw('Matrix', data)), [['Day', '1/1/2026 x3', '2/1/2026 x2', '*Total'], ['Branch', 'L', 'S', '*Total', 'S', '*Total', ''], ['Ana', '1', '2', '*3', '4', '*4', '*7'], ['*Total', '*1', '*2', '*3', '*4', '*4', '*7']]);
+  const without = bare => linesOf(draw('Matrix', data, { v: { bare } }))[2];
+  assert.deepEqual([without([1]), without([2]), without([1, 2])], [['Ana', '1', '2', '*3', '4', '*4'], ['Ana', '1', '2', '4', '*7'], ['Ana', '1', '2', '4']]);
+  // The names above the columns stand at the left, also above numbers, and the names of the values below a total are bold.
+  const two = draw('Matrix', { fields: [fields[0], fields[1], fields[3], { role: 'Values', label: 'Rate' }], rows: [{ p0: 'Ana', t0: 'Ana', p1: 1, t1: 'Jan', p2: 5, t2: '5', p3: 1, t3: '1' }], levels: [{ open: [0], rows: [{ p0: 'Ana', t0: 'Ana', p2: 5, t2: '5', p3: 1, t3: '1' }] }, { open: [1], rows: [] }, { open: [], rows: [] }] });
+  assert.deepEqual([linesOf(two).slice(0, 2), /<thead>.*text-align:right.*<\/thead>/s.test(two)], [[['Day', 'Jan x2', '*Total x2'], ['Branch', 'Amount', 'Rate', '*Amount', '*Rate']], false]);
+});
+
+test('the rows of a matrix: names of open groups are bold, and only the last total stays in view', () => {
+  const data = branches_(['Rate']), new_ = { rowHeaders: [{ legacyStyleDisabled: true }] }, rows = (o, v) => linesOf(draw('Matrix', data, { o: { ...new_, ...o }, v }), true).slice(1), total = ['*Total @23', '*1702'];
+  const open = [['*Ana @23', '*1000'], ['New @33', '600'], ['Old @33', '400'], ['*Ben @23', '*702'], ['New @33', '702']];
+  assert.deepEqual(rows({}), [...open, total]);
+  assert.deepEqual(rows({ subTotals: [{ rowSubtotalsPosition: 'Bottom' }] }), [['*Ana @23', ''], ['New @33', '600'], ['Old @33', '400'], ['*Total @33', '*1000'], ['*Ben @23', ''], ['New @33', '702'], ['*Total @33', '*702'], total]);
+  assert.deepEqual([rows({}, { bare: [0, 1] }), rows({}, { bare: [0] })], [[['*Ana @23', ''], ['New @33', '600'], ['Old @33', '400'], ['*Ben @23', ''], ['New @33', '702']], open]);
+  const inFoot = o => /<tfoot/.test(draw('Matrix', data, { o }));
+  assert.deepEqual([inFoot({}), inFoot({ general: [{ layout: 'Tabular' }] })], [true, false]);
+  assert.deepEqual(rows({ general: [{ layout: 'Tabular' }] }).map(r => r.map(c => c.replace(/ @5$/, ''))), [['*Ana @23', 'New', '600'], ['', 'Old', '400'], ['', '*Total', '*1000'], ['*Ben @23', 'New', '702'], ['', '*Total', '*702'], ['*Total @23', '', '*1702']]);
+});
+
+test('values on the rows of a matrix stand below the name of their group, as in Desktop', () => {
+  const data = branches_(), on = { rowHeaders: [{ legacyStyleDisabled: true }], values: [{ valuesOnRow: true }] }, rows = (o, v, d = data) => linesOf(draw('Matrix', d, { o: { ...on, ...o }, v }), true).slice(1), leaf = (name, a, r) => [[`${name} @33`, ''], ['Amount @43', a], ['Rate @43', r]], own = (a, r) => [['*Amount @33', '*' + a], ['*Rate @33', '*' + r]], total = [['*Amount @5', '*1702'], ['*Rate @5', '*370%']];
+  const ana = [...leaf('New', '600', '180%'), ...leaf('Old', '400', '120%')], ben = leaf('New', '702', '70%');
+  assert.deepEqual(rows(), [['*Ana @23', ''], ...own('1000', '300%'), ...ana, ['*Ben @23', ''], ...own('702', '70%'), ...ben, ...total]);
+  assert.deepEqual(rows({ subTotals: [{ rowSubtotalsPosition: 'Bottom' }] }), [['*Ana @23', ''], ...ana, ...own('1000', '300%'), ['*Ben @23', ''], ...ben, ...own('702', '70%'), ...total]);
+  assert.deepEqual(rows({}, { bare: [0, 1] }), [['*Ana @23', ''], ...ana, ['*Ben @23', ''], ...ben]);
+  const shut = { ...data, fields: data.fields.map((f, i) => i === 1 ? { ...f, active: undefined } : f) }, closed = (name, far, a, r) => [[`${name} @${far}`, ''], ['Amount @33', a], ['Rate @33', r]];
+  assert.deepEqual(rows({}, {}, shut), [...closed('Ana', 23, '1000', '300%'), ...closed('Ben', 23, '702', '70%'), ...total], 'closed groups');
+  const flat = { fields: data.fields.map((f, i) => i === 1 ? { ...f, closed: true } : f), rows: data.levels[0].rows, levels: [data.levels[1]] };
+  assert.deepEqual(rows({}, {}, flat), [...closed('Ana', 5, '1000', '300%'), ...closed('Ben', 5, '702', '70%'), ...total], 'one field');
+  assert.deepEqual(rows({}, {}, { fields: data.fields.map((f, i) => i < 2 ? { ...f, closed: true } : f), rows: data.levels[1].rows }), [['Amount @5', '1702'], ['Rate @5', '370%']], 'no field');
+  assert.deepEqual(rows({ general: [{ layout: 'Tabular' }] }).slice(0, 6).map(r => r.map(c => c.replace(/ @\d+$/, ''))), [['*Ana', 'New', 'Amount', '600'], ['', '', 'Rate', '180%'], ['', 'Old', 'Amount', '400'], ['', '', 'Rate', '120%'], ['', '*Total', '*Amount', '*1000'], ['', '', '*Rate', '*300%']]);
+  const one = branches_(['Rate']);
+  assert.deepEqual(rows({}, {}, one), linesOf(draw('Matrix', one, { o: { rowHeaders: on.rowHeaders } }), true).slice(1), 'one value makes an ordinary matrix');
 });
 
 test('a small line that was not loaded says so below the table', () => {
