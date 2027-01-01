@@ -382,14 +382,14 @@ section.warn { margin: 14px 0 18px; } section.warn p { margin: 0; } .warn captio
 .visual select { width: 100%; height: 100%; appearance: none; padding: 0 28px 0 6px; background: #fff; cursor: pointer;
   background-image: linear-gradient(45deg, transparent 50%, var(--icon) 50%, var(--icon) calc(50% + 1.5px), transparent 0), linear-gradient(-45deg, transparent 50%, var(--icon) 50%, var(--icon) calc(50% + 1.5px), transparent 0);
   background-size: 8px 8px; background-position: right 15px center, right 8px center; background-repeat: no-repeat; }
-.visual .scroll { overflow: auto; }
+.visual .scroll { overflow: auto; scrollbar-width: thin; } /* the charts keep 13 pixels for it */
 .visual table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; margin-left: 1px; }
 .visual th { font-weight: 400; position: sticky; top: 0; }
 /* Desktop keeps a strip under every header for the sort arrow. */
 .visual th::after { content: ''; display: block; height: calc(1em - 4.7px); }
 .visual th[aria-sort]::before { content: ''; position: absolute; left: 4px; bottom: calc(var(--row) + .2em); width: .72em; height: .38em; background: currentColor; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .visual th[aria-sort=descending]::before { clip-path: polygon(0 0, 100% 0, 50% 100%); }
-.visual tfoot td { position: sticky; bottom: 0; }
+.visual tfoot td { position: sticky; bottom: -1px; } /* -1: on a fraction of a pixel the row behind would show below it */
 .visual th, .visual td { vertical-align: top; overflow: hidden; text-overflow: ellipsis; }
 /* A picture that is lower than its row sits in the middle. */
 .visual td:has(> img) { vertical-align: middle; }
@@ -475,7 +475,7 @@ section.warn { margin: 14px 0 18px; } section.warn p { margin: 0; } .warn captio
 .visual .relative p { display: flex; align-items: center; gap: 5px; margin: 7px 0 0; }
 .visual .matrix { table-layout: auto; margin-left: 0; }
 .visual .matrix tbody th { position: static; text-align: left; }
-.visual .matrix tr.sum > * { position: sticky; bottom: 0; }
+.visual .matrix tr.sum > * { position: sticky; bottom: -1px; }
 .visual .matrix thead tr:not(:last-child) th::after, .visual .matrix tbody th::after { display: none; }
 .visual .fold { width: 14px; height: 14px; line-height: 11px; margin: 1px 5px 1px 0; vertical-align: middle; border: 1px solid #8a8886; text-align: center; font-size: 11px; }
 .visual .fold.new { display: inline-grid; place-items: center; width: 10px; height: 10px; margin: 0 11px 0 7px; border-radius: 2px; border-color: #a19f9d; color: #605e5c; font: 11px/1 Arial, sans-serif; vertical-align: 0; }

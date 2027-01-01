@@ -302,6 +302,13 @@ test('a cell of a matrix that was not loaded says so, a blank one stays blank', 
   assert.deepEqual(drawn({ more: true, scattered: true, levels: [{ ...levels[0], rows: levels[0].rows.slice(1), more: true }, ...levels.slice(1)] }), ['1|…|3|…', '5|6|…|50', '10|20|60|90', note], 'a total as well');
 });
 
+test('in a matrix sorted by a value only the total is bold, every value keeps its rules, and the total covers the rows behind it', () => {
+  const fields = [{ role: 'Rows', label: 'Product', type: 'string' }, { role: 'Values', label: 'Units' }], rule = { $rules: [{ when: { op: 'Comparison', sign: 1, left: { $b: 0, row: true }, right: 10 }, then: '#00ff00' }] }, row = (p0, n) => ({ ...(p0 && { p0, t0: p0 }), p1: n, t1: String(n), b0: n });
+  const html = draw('Matrix', { fields, rows: [row('A', 5), row('B', 20)], levels: [{ open: [], rows: [row('', 25)] }] }, { v: { sorted: { field: 1, descending: true } }, o: { values: [{ only: 'values', backColor: rule }] }, theme: { ...look, background: '#fffffe' } });
+  const told = [...html.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(1).map(([, tr]) => [...tr.matchAll(/<t[hd][^>]* style="([^"]*)"[^>]*>(?:<[^>]*>)*([^<]*)/g)].map(([, css, text]) => [text, /font-weight:700/.test(css), /background:(#\w+)/.exec(css)?.[1]]));
+  assert.deepEqual(told, [[['B', false, undefined], ['20', false, '#00ff00']], [['A', false, undefined], ['5', false, undefined]], [['Total', true, '#fffffe'], ['25', true, '#fffffe']]]);
+});
+
 test('a small line that was not loaded says so below the table', () => {
   const fields = [{ role: 'Rows', label: 'Shop', type: 'string' }, { role: 'Values', label: 'Sales by day', spark: true }];
   const said = (name, more, t1) => { const html = draw(name, { fields, more, rows: [{ p0: 'A', t0: 'A', p1: [[0, 1], [1, 2]] }, { p0: 'B', t0: 'B', p1: null, ...(t1 && { t1 }) }] }); return [html.split('<svg').length - 1, html.split('>…<').length - 1, /<p>(.*?)<\/p>/.exec(html)?.[1]]; };
@@ -380,6 +387,34 @@ test('in small multiples a line can be read against the axis of its row, also ag
   for (const type of ['lineClusteredColumnComboChart', 'lineChart']) assert.deepEqual([1, 2, 3].map(n => read(type, far, n)), [[true, true, true], [true, true], [true]]);
   assert.deepEqual([1, 2, 3].map(n => read('lineClusteredColumnComboChart', near, n)), [[false, false, false], [false, false], [false]]);
   assert.deepEqual(read('lineClusteredColumnComboChart', near, 2, { valueAxis: [{ secShow: true }] }), [true, true]);
+});
+
+test('the scroll bar below columns is whole', () => {
+  const fields = [{ role: 'Category', label: 'Shop', type: 'string' }, { role: 'Y', label: 'Sales' }], rows = Array.from({ length: 200 }, (_, i) => ({ p0: 'S' + i, t0: 'S' + i, p1: 9, t1: '9' }));
+  const box = type => /class="scroll" style="([^"]*)"/.exec(draw('Cartesian', { fields, rows }, { v: { type } }))[1];
+  assert.doesNotMatch(box('columnChart'), /clip-path/);
+});
+
+test('a subtitle that goes over several lines takes the room of all of them', async () => {
+  const { Visual } = await import('../src/visuals/Visual.jsx');
+  globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: t => ({ width: 6 * t.length }) }) }) };
+  const room = letters => +/<svg[^>]* height="([\d.]+)"/.exec(renderToStaticMarkup(createElement(Visual, { v: { id: 'v', type: 'shape', width: 300, height: 200, o: { shape: [{ tileShape: 'line' }] }, box: { title: { text: 'Sales' }, subTitle: { text: 'x'.repeat(letters), fontSize: 9 } } }, ui: { report: 'r', theme: look, selections: {} } })))[1];
+  assert.equal(Math.round(room(40) - room(120)), Math.round(2 * 12 * 1.33), 'three lines instead of one');
+});
+
+test('small multiples fill their visual, and when it is too low the scroll bar covers nothing', () => {
+  const fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Y', label: 'Sales' }, { role: 'Y2', label: 'Share' }], rows = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'].flatMap((m, n) => ['Ana', 'Ben', 'Cleo'].map((name, k) => ({ p0: m, t0: m, o0: n, p1: name, t1: name, p2: 100 * n + k, t2: 's', p3: n / 10, t3: 's' })));
+  const wrong = [], heights = {}; // heights: of the charts, by the way their names stand
+  for (const width of [400, 450, 500, 550, 600, 650, 700]) for (const height of [110, 300]) for (const columnCount of [1, 2, 3]) {
+    const html = draw('Cartesian', { fields, rows }, { area: { width, height }, v: { type: 'lineClusteredColumnComboChart' }, o: { smallMultiplesLayout: [{ columnCount }], legend: [{ show: false }] } });
+    const low = Math.max(...[...html.matchAll(/position:absolute;left:[\d.]+(?:px)?;top:([\d.]+)(?:px)?;width:[\d.]+px;height:([\d.]+)px"><div/g)].map(m => +m[1] + +m[2])) > height + 1;
+    const [, room, from] = /<svg width="([\d.]+)"[^>]*position:absolute;left:([\d.]+)px/.exec(html); // the numbers of the second axis
+    if (height === 300 && low) wrong.push(`${width} x ${height}, ${columnCount} in a row: higher than the visual`);
+    if (height === 300) (heights[`${columnCount} in a row, names ${/rotate\((-?\d+)/.exec(html)?.[1] ?? 'level'}${html.includes('class="scroll" style="width') ? ', scrolls' : ''}`] ??= new Set()).add(Math.round(/<clipPath id="[^"]*"><rect [^>]*height="([\d.]+)"/.exec(html)[1]));
+    if (+from + +room > width - (low ? 10 : 0) + 0.1) wrong.push(`${width} x ${height}, ${columnCount} in a row: ends at ${+from + +room}`);
+  }
+  for (const [way, found] of Object.entries(heights)) if (Math.max(...found) - Math.min(...found) > 5) wrong.push(`${way}: ${[...found].join(' or ')} high`);
+  assert.deepEqual(wrong, []);
 });
 
 test('a stack in small multiples has no total where it has no value, and a combo chart has its own line in every panel', () => {

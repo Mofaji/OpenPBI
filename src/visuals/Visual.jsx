@@ -176,7 +176,7 @@ export function Visual({ v, ui }) {
   own.open = menu;
   own.tell = t => { if (!t || tip === false) return ui.tip(null); if (!tipPage && !t.lines?.length) return; ui.tip({ x: t.x, y: t.y, look: tip || {}, ...(tipPage ? { key: v.id + JSON.stringify(t.points), page: tipPage, from: { ...body, points: t.points.slice(0, 1) } } : { key: v.id + JSON.stringify(t.lines), lines: t.lines }) }); };
   const looks = chart && v.o?.general?.some(g => g.responsive) && area.height < 240 ? small(v.o) : v.o;
-  const inner = { ...area, height: Math.max(10, area.height - (heading ? textHeight(heading, area.width, ts, font(title.fontFamily ?? theme.text.title?.fontFace), title) : 0) - (under ? us * 1.33 + 2 : 0) - (ruled ? above + (divider.width ?? 1) : 0) - gap - (below ? 16 : 0)) };
+  const inner = { ...area, height: Math.max(10, area.height - (heading ? textHeight(heading, area.width, ts, font(title.fontFamily ?? theme.text.title?.fontFace), title) : 0) - (under ? textHeight(second, area.width, us, font(under.fontFamily), under) + 2 : 0) - (ruled ? above + (divider.width ?? 1) : 0) - gap - (below ? 16 : 0)) };
   return (
     <div className={`visual${still ? ' still' : ''}${link && !['actionButton', 'image'].includes(v.type) ? ' link' : ''}`} aria-busy={loading || (v.slicers && !data) || undefined} data-visual={v.id}
       {...(!['actionButton', 'image', 'deneb'].includes(v.type) && !SLICER.has(v.type) && (alt || chart) && { role: STILL.has(v.type) || chart ? 'img' : 'group', 'aria-label': (alt || heading || v.type) + (below ? '. ' + note : '') })} {...(chart && { tabIndex: 0, onKeyDown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) menu(e); } })}
