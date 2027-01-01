@@ -29,6 +29,7 @@ const visual = (name, visualType, roles, sort) => put(`pages/p/visuals/${name}/v
 put('report.json', {}); put('pages/pages.json', { pageOrder: ['p'], activePageName: 'p' }); put('pages/p/page.json', { name: 'p', displayName: 'P', width: 1280, height: 720 });
 visual('kpi', 'kpi', { Indicator: [M('Steps of the day')], TrendLine: [C('Day', 'Day')] });
 visual('plain kpi', 'kpi', { Indicator: [M('Steps of the day')] });
+visual('table', 'tableEx', { Values: [C('Shop', 'Shop'), C('Shop', 'Size'), M('Sold')] }, [C('Shop', 'Shop'), 'Ascending']);
 
 const engine = await openReport(dir), { server } = loadDefinition(path.join(dir, 'report'), model), report = { engine, cache: new Map(), who: { unrestricted: true } };
 after(() => { engine.close(); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch { /* Windows may still hold a file */ } });
@@ -39,4 +40,14 @@ test('a KPI ends with the last day, however many days there are', async () => {
   assert.deepEqual([rows.length, more, days[0], days.at(-1), rows.at(-1).p0], [3500, true, '2016-02-09', '2025-09-08', 4999]);
   assert.deepEqual(days, days.toSorted(), 'the days follow each other');
   assert.deepEqual(await ask('plain kpi'), { props: {}, more: false, rows: [{ p0: 12497500, t0: '12,497,500' }] });
+});
+
+test('a table is sorted by the server: over all its rows, and by the sort-by column of the model', async () => {
+  const first = async (field, descending, at = field) => (await ask('table', { sort: { field, descending } })).rows.slice(0, 3).map(r => r['p' + at]), sold = Array.from({ length: 2500 }, (_, i) => (i + 1) * 7919 % 10007).sort((a, b) => b - a);
+  assert.deepEqual([await first(2, true), await first(2, false)], [sold.slice(0, 3), sold.slice(-3).reverse()], 'the largest and the smallest of all 2,500, not of the first 1,000');
+  assert.deepEqual([await first(1, false), await first(1, false, 0), await first(1, true, 1)], [['Small', 'Small', 'Small'], ['Shop 0001', 'Shop 0004', 'Shop 0007'], ['Large', 'Large', 'Large']], 'Small, Medium, Large, as the model orders them');
+  const { rows, more, levels, sort } = await ask('table', { sort: { field: 0, descending: true } });
+  assert.deepEqual([rows.length, more, rows[0].p0, levels[0].rows[0].p2, sort], [1000, true, 'Shop 2500', sold.reduce((a, b) => a + b), { field: 0, descending: true }]);
+  // The order of the report when nobody chose one, or when a field parameter took the chosen column away.
+  for (const state of [{}, { sort: { field: 3, descending: true } }]) { const { rows, sort } = await ask('table', state); assert.deepEqual([rows[0].p0, sort], ['Shop 0001', undefined]); }
 });

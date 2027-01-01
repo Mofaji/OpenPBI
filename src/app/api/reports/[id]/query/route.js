@@ -18,6 +18,7 @@ const Body = z.object({
   from: z.union([Origin, Origin.extend({ from: Origin.optional() })]).optional(),
   as: z.object({ roles: z.array(Name).min(1).max(200), user: z.email().max(200).optional() }).strict().optional(),
   view: z.object({ open: z.array(z.number().int().min(0).max(200)).max(20), point: Point.optional() }).strict().optional(),
+  sort: z.object({ field: z.number().int().min(0).max(999), descending: z.boolean() }).strict().optional(),
 }).strict();
 
 const has = (o, k) => o && Object.hasOwn(o, k) ? o[k] : undefined;
@@ -39,7 +40,7 @@ export const POST = guarded((request, { params, user }) => questionOf(request, u
   const state = report && resolve(report.server, body.data);
   if (!state) return Response.json({ error: 'Not found.' }, { status: 404 });
   try {
-    return Response.json(await queryVisual({ ...report, signal: request.signal }, state.query, { ...state, highlight: body.data.highlight, view: body.data.view }), { headers: { 'Cache-Control': 'no-store' } });
+    return Response.json(await queryVisual({ ...report, signal: request.signal }, state.query, { ...state, highlight: body.data.highlight, view: body.data.view, sort: body.data.sort }), { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     if (request.signal.aborted) return new Response(null, { status: 499 }); // the browser is gone
     if (e.code === 'BUSY') throw e; // guarded tells it

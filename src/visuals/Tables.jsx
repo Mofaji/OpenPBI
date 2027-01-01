@@ -65,13 +65,9 @@ const striped = (values, theme) => { const color = values.fontColor ?? (theme.cl
 
 export function Table({ v, o, raw, data, ui, report, area, theme }) {
   const size = theme.text.label?.fontSize;
-  const [order, setOrder] = useState(null); // a click on a header
   const head = headOf(pick(o.columnHeaders), theme), values = striped(pick(o.values), theme), grid = gridOf(pick(o.grid), theme), total = pick(o.total), columns = data.fields.map((f, i) => ({ ...f, i })).filter(f => f.role !== 'Tooltips');
   const col = (name, i) => pick(raw[name]?.filter(e => e.col === i), undefined, { col: i, data }), sums = data.levels?.[0]?.rows[0];
-  const sorted = order ?? (v.sorted && { ...v.sorted }), rows = useMemo(() => {
-    const list = data.rows.map((r, i) => ({ r, i }));
-    return order ? list.sort((a, b) => compare(a.r['p' + order.field], b.r['p' + order.field]) * (order.descending ? -1 : 1)) : list;
-  }, [data, order]);
+  const sorted = data.sort ?? v.sorted, { rows } = data; // the server sorts, because only it has all rows
   const align = (i, r) => col('columnFormatting', i).alignment?.toLowerCase() ?? (typeof (r ?? data.rows[0])?.['p' + i] === 'number' ? 'right' : 'left'), widths = columns.map(f => col('columnWidth', f.i).value), known = widths.reduce((s, w) => s + (w ?? 0), 0), fixed = widths.every(w => w !== undefined), base = lines(grid, fixed);
   // For one column Desktop only takes over what depends on the row, such as rules; fixed looks belong to columnFormatting.
   const byRow = (raw.values ?? []).map(e => e.match || e.col === undefined ? e : { col: e.col, ...Object.fromEntries(Object.entries(e).filter(([, x]) => x !== null && typeof x === 'object')) });
@@ -81,9 +77,9 @@ export function Table({ v, o, raw, data, ui, report, area, theme }) {
     <div className="fill scroll"><table style={{ tableLayout: fixed ? 'fixed' : 'auto', width: fixed ? known : grow ? '100%' : 'max-content' }}>
       <colgroup>{widths.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
       <thead><tr>{columns.map(({ i, label }) => { const own = col('columnFormatting', i).styleHeader ? col('columnFormatting', i) : {}; return (
-        <th key={i} scope="col" aria-sort={sorted?.field === i ? (sorted.descending ? 'descending' : 'ascending') : undefined} onClick={() => setOrder(sorted?.field === i ? { field: i, descending: !sorted.descending } : { field: i, descending: typeof data.rows[0]?.['p' + i] === 'number' })}
+        <th key={i} scope="col" aria-sort={sorted?.field === i ? (sorted.descending ? 'descending' : 'ascending') : undefined} onClick={data.fields[i].spark ? undefined : () => ui.sort({ field: i, descending: sorted?.field === i ? !sorted.descending : typeof rows[0]?.['p' + i] === 'number' })}
           style={{ ...words(head, size), color: own.fontColor ?? head.fontColor, background: own.backColor ?? head.backColor, ...base(), borderBottom: `1px solid ${accent}`, whiteSpace: wrapOf(head), overflowWrap: head.wordWrap === false ? undefined : 'break-word', textAlign: (head.alignment ?? col('columnFormatting', i).alignment ?? 'left').toLowerCase() }}>{label}</th>); })}</tr></thead>
-      <tbody>{rows.map(({ r, i: at }, y) => <tr key={at} data-i={at} style={{ opacity: ui.isOn(at) ? undefined : 0.4 }}>{columns.map(({ i }) => {
+      <tbody>{rows.map((r, y) => <tr key={y} data-i={y} style={{ opacity: ui.isOn(y) ? undefined : 0.4 }}>{columns.map(({ i }) => {
         const own = pick(byRow.filter(e => e.col === i || e.match), undefined, { col: i, row: r, data }), alternate = y % 2 ? 'Secondary' : 'Primary', styled = pick(raw.columnFormatting?.filter(e => e.col === i), undefined, { col: i, row: r, data }), bar = styled.dataBars;
         return <td key={i} style={{ position: bar && 'relative', ...words({ ...values, ...own }, size), color: own.fontColor ?? styled.fontColor ?? values['fontColor' + alternate] ?? values.fontColor, background: own.backColor ?? styled.backColor ?? values['backColor' + alternate] ?? values.backColor, ...base(align(i, r)), ...(y === rows.length - 1 && { borderBottom: 'none' }), whiteSpace: wrapOf(values), overflowWrap: values.wordWrap === false ? undefined : 'break-word', textAlign: align(i, r) }}>
           <Cell value={r['p' + i]} text={r['t' + i]} image={data.fields[i].image} web={data.fields[i].web} grid={grid} bar={bar} all={bar && data.rows.map(x => x['p' + i]).filter(n => typeof n === 'number')} report={report} late={!fixed && y >= 50} icon={own.icon} look={data.fields[i].spark && col('sparklines', i)} own={{ urlIcon: values.urlIcon, webURL: own.webURL }} /></td>;

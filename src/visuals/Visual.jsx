@@ -26,17 +26,18 @@ function watch(ends, back) {
   return () => { clearInterval(timer); document.removeEventListener('visibilitychange', look); };
 }
 export function useAnswer(report, body) {
-  const [state, setState] = useState({}), [turn, setTurn] = useState(0), key = body && report + JSON.stringify(body), had = key && seen.get(key), { ends } = had || state.data || {};
+  const [state, setState] = useState({}), [turn, setTurn] = useState(0), last = useRef(), key = body && report + JSON.stringify(body), had = key && seen.get(key), { ends } = had || state.data || {};
+  if (had) last.current = had;
   useEffect(() => watch(ends, () => setTurn(ends)), [ends]);
   useEffect(() => {
     if (!key || seen.has(key) && !isOld(seen.get(key))) return;
     const abort = new AbortController();
     setState(s => ({ ...s, loading: true }));
     post(`/api/reports/${report}/query`, body, { signal: abort.signal })
-      .then(data => { if (seen.size > 1000) seen.clear(); remember(key, data); setState({ data }); }, e => { if (!abort.signal.aborted) { later(key); setState({ error: e.message }); } });
+      .then(data => { if (seen.size > 1000) seen.clear(); remember(key, data); last.current = data; setState({ data }); }, e => { if (!abort.signal.aborted) { later(key); setState({ error: e.message }); } });
     return () => abort.abort();
   }, [key, turn]);
-  return had ? { data: had } : state;
+  return had ? { data: had } : { ...state, data: last.current }; // while the next answer is on its way, the one that was in view stays
 }
 
 // The same for a visual that finds out what to ask next while it draws: call the result with a question, and it gives the answer or nothing yet.
@@ -89,9 +90,9 @@ export function join(whole, share, fields) {
 const listOf = names => names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0] ?? '';
 
 export function Visual({ v, ui }) {
-  const [view, setView] = useState(null), [raised, raise] = useState(false), spots = useRef(new Map()); // view: { open, point } after drilling
+  const [view, setView] = useState(null), [order, setOrder] = useState(null), [raised, raise] = useState(false), spots = useRef(new Map()); // view: { open, point } after drilling; order: of a table, after a click on a header
   const { report, theme } = ui, body = v.slicers && ui.body(v);
-  const asked = body && { ...body, ...(view && { view }) }, marks = asked?.cross && (v.custom ? v.custom.marks : MARKED.test(v.type)) && !v.filtered?.includes(asked.cross[0].visual);
+  const asked = body && { ...body, ...(view && { view }), ...(order && { sort: order }) }, marks = asked?.cross && (v.custom ? v.custom.marks : MARKED.test(v.type)) && !v.filtered?.includes(asked.cross[0].visual);
   const main = useAnswer(report, marks ? { ...asked, cross: undefined } : asked), share = useAnswer(report, marks ? { ...asked, highlight: true } : null);
   const answer = useMemo(() => marks && main.data && share.data ? join(main.data, share.data, main.data.fields ?? v.fields) : main.data, [marks, main.data, share.data]), error = main.error ?? (marks && share.error), loading = main.loading || marks && share.loading;
   const box = { left: v.x, top: v.y, width: v.width, height: v.height, zIndex: raised ? 99999 : v.layer };
@@ -163,7 +164,7 @@ export function Visual({ v, ui }) {
     ui.select(v.id, event.ctrlKey || event.metaKey ? (on ? mine.filter(q => !same(q)) : [...(mine || []), point]) : on && mine.length === 1 ? [] : [point]);
   };
   const Body = BODY[v.type] ?? Cartesian, chart = !QUIET.has(v.type) && !['tableEx', 'pivotTable', 'decompositionTreeVisual', 'custom'].includes(v.type), still = STILL.has(v.type) && !link && !hasTip;
-  const own = { ...ui, isOn: i => !mine || i === undefined || (o => mine.some(q => Object.entries(q).every(([k, x]) => o?.['p' + k] === x)))(rows[i]), memo: ui.memo };
+  const own = { ...ui, isOn: i => !mine || i === undefined || (o => mine.some(q => Object.entries(q).every(([k, x]) => o?.['p' + k] === x)))(rows[i]), memo: ui.memo, sort: setOrder };
   // For a visual with levels of its own: the rows of one view, each with its marked share.
   own.spots = spots.current; own.marked = !!marks && !!share.data; own.chosen = mine?.[0];
   own.useLevels = () => {

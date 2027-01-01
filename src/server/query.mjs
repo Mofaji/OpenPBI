@@ -323,7 +323,7 @@ async function picksOf(bim, query, all, run) {
 }
 
 // report.who: { unrestricted: true, user } or { user, roles }, from openFor in library.mjs. report.by: the signed-in person. report.signal: their browser went away.
-// state: { selections, cross: [{ query, points }], highlight: cross marks a share of the values and filters nothing, from: { query, points, ...state }, view: { open: [field numbers], point } }
+// state: { selections, cross: [{ query, points }], highlight: cross marks a share of the values and filters nothing, from: { query, points, ...state }, view: { open: [field numbers], point }, sort: { field: number, descending } }
 export const queryVisual = (report, ...rest) => holding(report.by ?? {}, async add => {
   const stop = new AbortController();
   let full; // why everything that still waits is dropped
@@ -335,7 +335,9 @@ async function answerOf(report, saved, state = {}, timeout) {
   const asked = [], run = async dax => { report.room(2 * dax.length); await pause(report.by); const answer = ask(report, dax, timeout); asked.push(answer); const result = await answer; report.room(weights.get(answer) ?? 0); return result; };
   // Tells the browser how many milliseconds an answer lasts that depends on the clock. At least a minute, so that a slow one is not asked again and again.
   const lasts = () => { const end = Math.min(...asked.map(a => ends.get(a) ?? Infinity)); return end < Infinity && { lasts: Math.max(60_000, end - Date.now()) }; };
-  const { query, fields } = await withParameters(bim, saved, state, run);
+  const { query: found, fields } = await withParameters(bim, saved, state, run);
+  // A click on the header of a table. A field parameter can take the column away again: then the order of the report counts.
+  const by = found.fields[state.sort?.field], sort = by && !by.spark ? state.sort : undefined, query = sort ? { ...found, sort: [{ field: by, descending: sort.descending }] } : found;
   const view = state.view, open = view?.open ?? query.fields.flatMap((f, i) => isGroup(f) && !f.closed && f.role !== 'ExplainBy' ? [i] : []);
   if (open.some(i => !query.fields[i] || !isGroup(query.fields[i]))) throw new Unsupported('This level does not exist.');
   const applied = filtersDax(bim, [...conditions(query, state), ...(view?.point ? [pointsCondition(query, [view.point])] : [])].filter(Boolean));
@@ -414,5 +416,5 @@ async function answerOf(report, saved, state = {}, timeout) {
   };
   const levels = !view ? query.levels ?? [] : query.totals ? subtotals(query.fields, open, query.totals) : [];
   const [props, main, ...rest] = await Promise.all([Promise.all(once), query.fields.length ? level(open) : { rows: [] }, ...levels.map(level)]);
-  return { ...lasts(), props: Object.fromEntries(props.flat()), ...main, ...(rest.length && { levels: rest.map((r, i) => ({ open: levels[i], rows: r.rows })) }), ...(fields && { fields }) };
+  return { ...lasts(), ...(sort && { sort }), props: Object.fromEntries(props.flat()), ...main, ...(rest.length && { levels: rest.map((r, i) => ({ open: levels[i], rows: r.rows })) }), ...(fields && { fields }) };
 }
