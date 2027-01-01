@@ -13,7 +13,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-rows-')), put = (file
 const column = (name, dataType, more) => ({ name, dataType, sourceColumn: name, ...more }), measure = (name, expression) => ({ name, expression, formatString: '#,0' });
 const model = { culture: 'en-US', roles: [], relationships: [], tables: [
   { name: 'Day', columns: [column('Day', 'dateTime'), column('Steps', 'int64')], measures: [measure('Steps of the day', 'SUM(Day[Steps])')] },
-  { name: 'Shop', columns: [column('Shop', 'string'), column('Size', 'string', { sortByColumn: 'Order' }), column('Order', 'int64'), column('Sales', 'int64')], measures: [measure('Sold', 'SUM(Shop[Sales])')] },
+  { name: 'Shop', columns: [column('Shop', 'string'), column('Size', 'string', { sortByColumn: 'Order' }), column('Order', 'int64'), column('Sales', 'int64')], measures: [measure('Sold', 'SUM(Shop[Sales])'), measure('Sold, but not in medium shops', 'CALCULATE([Sold], KEEPFILTERS(Shop[Size] <> "Medium"))'), measure('Colour', 'IF([Sold] > 4000000, "#00FF00", "#FF0000")')] },
 ] };
 fs.writeFileSync(path.join(dir, 'model.json'), JSON.stringify({ model }));
 {
@@ -24,12 +24,13 @@ fs.writeFileSync(path.join(dir, 'model.json'), JSON.stringify({ model }));
   con.closeSync(); db.closeSync();
 }
 const M = name => ({ Measure: { Expression: { SourceRef: { Entity: 'Any' } }, Property: name } }), C = (table, name) => ({ Column: { Expression: { SourceRef: { Entity: table } }, Property: name } });
-const visual = (name, visualType, roles, sort) => put(`pages/p/visuals/${name}/visual.json`, { name, position: { x: 0, y: 0, z: 0, width: 300, height: 200 }, visual: { visualType, query: {
-  queryState: Object.fromEntries(Object.entries(roles).map(([role, fields]) => [role, { projections: fields.map((field, i) => ({ field, queryRef: role + i, nativeQueryRef: role + i })) }])), ...(sort && { sortDefinition: { sort: [{ field: sort[0], direction: sort[1] }] } }) } } });
+const visual = (name, visualType, roles, sort, objects) => put(`pages/p/visuals/${name}/visual.json`, { name, position: { x: 0, y: 0, z: 0, width: 300, height: 200 }, visual: { visualType, query: {
+  queryState: Object.fromEntries(Object.entries(roles).map(([role, fields]) => [role, { projections: fields.map((field, i) => ({ field, queryRef: role + i, nativeQueryRef: role + i })) }])), ...(sort && { sortDefinition: { sort: [{ field: sort[0], direction: sort[1] }] } }) }, objects } });
 put('report.json', {}); put('pages/pages.json', { pageOrder: ['p'], activePageName: 'p' }); put('pages/p/page.json', { name: 'p', displayName: 'P', width: 1280, height: 720 });
 visual('kpi', 'kpi', { Indicator: [M('Steps of the day')], TrendLine: [C('Day', 'Day')] });
 visual('plain kpi', 'kpi', { Indicator: [M('Steps of the day')] });
 visual('table', 'tableEx', { Values: [C('Shop', 'Shop'), C('Shop', 'Size'), M('Sold')] }, [C('Shop', 'Shop'), 'Ascending']);
+visual('sizes', 'columnChart', { Category: [C('Shop', 'Size')], Y: [M('Sold, but not in medium shops')] }, undefined, { dataPoint: [{ properties: { fill: { solid: { color: { expr: M('Colour') } } } }, selector: { data: [{ dataViewWildcard: { matchingOption: 1 } }] } }] });
 
 const engine = await openReport(dir), { server } = loadDefinition(path.join(dir, 'report'), model), report = { engine, cache: new Map(), who: { unrestricted: true } };
 after(() => { engine.close(); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch { /* Windows may still hold a file */ } });
@@ -50,4 +51,14 @@ test('a table is sorted by the server: over all its rows, and by the sort-by col
   assert.deepEqual([rows.length, more, rows[0].p0, levels[0].rows[0].p2, sort], [1000, true, 'Shop 2500', sold.reduce((a, b) => a + b), { field: 0, descending: true }]);
   // The order of the report when nobody chose one, or when a field parameter took the chosen column away.
   for (const state of [{}, { sort: { field: 3, descending: true } }]) { const { rows, sort } = await ask('table', state); assert.deepEqual([rows[0].p0, sort], ['Shop 0001', undefined]); }
+});
+
+test('when values are calculated one by one, a missing one is an error and not a gap', async () => {
+  // An engine that never finishes with some questions.
+  const without = (...slow) => queryVisual({ ...report, cache: new Map(), engine: { bim: engine.bim, as: who => ({ query: (dax, options) => slow.some(s => s.test(dax)) ? Promise.reject(new Error('Interrupted: it took too long')) : engine.as(who).query(dax, options) }) } }, server.p.sizes);
+  const whole = /SUMMARIZECOLUMNS[^]*"p1"/, shown = { Small: '#00FF00', Large: '#00FF00' }, colours = ({ rows }) => Object.fromEntries(rows.map(r => [r.p0, r.b0]));
+  assert.deepEqual(colours(await ask('sizes')), shown, 'all at once: no row for the medium shops, which have no value');
+  assert.deepEqual(colours(await without(whole)), shown, 'one by one: the same');
+  await assert.rejects(without(whole, /Sold, but[^]*"Large"/), /Interrupted/, 'the value of the large shops is missing');
+  assert.deepEqual(colours(await without(whole, /Colour[^]*"Large"/)), { ...shown, Large: null }, 'a colour may be missing');
 });

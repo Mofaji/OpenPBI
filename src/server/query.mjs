@@ -366,9 +366,9 @@ async function answerOf(report, saved, state = {}, timeout) {
     const { rows } = await run(`EVALUATE ${test ? `FILTER(${keys}, [z] = 1)` : keys}`);
     if (rows.length * wanted.values.length > 400) throw new Error('Interrupted: too many values to calculate one by one');
     const literal = (v, k) => v === null || v === undefined ? 'BLANK()' : v instanceof Date ? daxLiteral(v.toISOString(), 'dateTime') : typeof v === 'string' ? text(v) : typeof v === 'boolean' ? (v ? 'TRUE()' : 'FALSE()') : String(v);
-    const tooLarge = new Set(); // a measure that is too large for the first row is not tried for the others
+    const tooLarge = new Set(); // formatting that is too large for the first row is not tried for the others
     const complete = async r => [...r.slice(0, wanted.columns.length), ...await Promise.all(wanted.values.map(([name, dax]) => name === 'z' ? 1 : tooLarge.has(name) ? null :
-      run(`EVALUATE ROW("v", CALCULATE(${dax.replace(/^IGNORE\((.*)\)$/s, '$1')}, ${[...applied.filters, ...wanted.columns.map((c, k) => `TREATAS({${literal(r[k])}}, ${c})`)].join(', ')}))`).then(x => x.rows[0]?.[0] ?? null, e => { if (e.code === 'BUSY') throw e; if (/too large/.test(e.message)) tooLarge.add(name); return null; })))];
+      run(`EVALUATE ROW("v", CALCULATE(${dax.replace(/^IGNORE\((.*)\)$/s, '$1')}, ${[...applied.filters, ...wanted.columns.map((c, k) => `TREATAS({${literal(r[k])}}, ${c})`)].join(', ')}))`).then(x => x.rows[0]?.[0] ?? null, e => { if (e.code === 'BUSY' || name[0] !== 'b') throw e; if (/too large/.test(e.message)) tooLarge.add(name); return null; })))]; // only formatting may be missing: a missing value looks like a blank
     const full = rows.length ? [await complete(rows[0]), ...await Promise.all(rows.slice(1).map(complete))] : [];
     const shown = full.filter(r => !wanted.values.some(([n]) => n[0] === 'p') || wanted.values.some(([n], k) => n[0] === 'p' && r[wanted.columns.length + k] !== null));
     const by = wanted.order.map(([name, down]) => [wanted.keys.indexOf(name), down]).filter(([at]) => at >= 0), rank = (a, b) => a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1;
