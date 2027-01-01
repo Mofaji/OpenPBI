@@ -5,7 +5,7 @@ import { scaleLinear, scaleLog, scaleUtc, scaleSqrt } from 'd3-scale';
 import { area as areaShape, curveLinear, curveMonotoneX, curveStep, curveStepAfter, curveStepBefore, line as lineShape, symbol, symbolCircle, symbolCross, symbolDiamond2, symbolSquare, symbolTriangle } from 'd3-shape';
 import { Legend, legendRoom } from './Legend.jsx';
 import { airOf, apart, dateTicks, forecastOf, isLow, niceRange, placeLabel, sideward, statistic, telling, ticksIn, trendOf, unitOf, upward } from './axis.js';
-import { alpha, DASH, decimals, display, fill, font, hues, INK, lineHeight, pick, pt, resource, shorten, SOFT, textHeight, textWidth, wrap } from './style.js';
+import { alpha, DASH, decimals, display, fill, font, hues, INK, limited, lineHeight, pick, pt, resource, shorten, SOFT, textHeight, textWidth, wrap } from './style.js';
 
 const SIN = Math.sin(35 * Math.PI / 180), COS = Math.cos(35 * Math.PI / 180); // the slope of labels that do not fit
 const NUMBER = new Set(['int64', 'double', 'decimal', 'dateTime']);
@@ -337,6 +337,7 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   const title_ = legendField === undefined ? undefined : fields[legendField].label, showLegend = pick(o.legend).show !== false && (named || waterfall) && items.length > 0;
   const room = legendRoom({ show: showLegend, o, area, items, title: title_ });
   let { width, height } = room;
+  if (o.general?.some(g => g.responsive)) raw = limited(raw, Math.min(width, height), /^labels$/);
   // A colour scale has a legend of its own.
   const l_ = pick(o.legend), scale_ = !named && !cell && l_.show === true && l_.showGradientLegend === true && raw.dataPoint?.map(e => e.fill).find(f => f?.$scale?.length > 1), reach = scale_ && data.rows.map(r => r['b' + scale_.$b]).filter(n => typeof n === 'number'), onTop = /^Top/.test(l_.position ?? '');
   const graded = reach?.length > 0 && { low: Math.min(...reach), high: Math.max(...reach) };
@@ -346,7 +347,6 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
 
   // Room for axis labels and titles.
   const catFont = font(cat.fontFamily), catSize = pt(cat.fontSize ?? 9), valFont = font(val.fontFamily), valSize = pt(val.fontSize ?? 9);
-  const titleFont = theme.text.title?.fontFace === 'DIN' ? undefined : theme.text.title?.fontFace;
   const valueFormat = percent ? '0%' : fields[yIndex ?? barSeries[0]?.m]?.format, yUnits = { format: valueFormat, units: val.labelDisplayUnits ?? 0, precision: val.labelPrecision, reference: Math.max(...valueAxis.map(Math.abs)) };
   const rows = scatter ? [] : waterfall ? steps : groups, names = waterfall ? steps.map(s => s.name) : groups.map(g => nameOf(g[0].r));
   const inner = (cat.innerPadding ?? (ribbon ? 65 : 20)) / 100, least = Math.max(20, cat.preferredCategoryWidth ?? 20);
@@ -360,7 +360,7 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   const pad = scalar && hasLines && !flat && (isDate || !combo) ? 10 : 0; // the air beside the first and the last point on an axis of dates or numbers
   // The length of a category axis in steps: from the middle of the first point to the last, or from the first bar to the last, with some air.
   const long = n => points ? Math.max(1, n - 1 + 2 * outer) : n - inner + 2 * outer;
-  const title = (axis, text, size) => axis.showAxisTitle && text ? textHeight(pt(axis.titleFontSize ?? 9), font(axis.titleFontFamily ?? titleFont)) + (axis === val === flat ? -3 : 4) : 0; // below a chart the title stands closer to the labels
+  const title = (axis, text, size) => axis.showAxisTitle && text ? textHeight(pt(axis.titleFontSize ?? 9), font(axis.titleFontFamily ?? theme.text.title?.fontFace)) + (axis === val === flat ? -3 : 4) : 0; // below a chart the title stands closer to the labels
   const labelOf = list => [...new Set(list.filter(i => i !== undefined).map(i => fields[i].label))].join(' and ');
   const catTitle = cat.titleText ?? (scatter ? labelOf([xIndex]) : labelOf(categories)), valTitle = val.titleText ?? labelOf(scatter ? [yIndex] : [...new Set(barSeries.length ? barSeries.map(s => s.m) : lineSeries.map(s => s.m))]);
   // The values along an axis of dates or numbers, for a length in pixels.

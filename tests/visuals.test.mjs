@@ -9,12 +9,13 @@ import { readChoice, subtotals } from '../src/server/definition.mjs';
 import { airOf, apart, dateTicks, forecastOf, isLow, niceRange, placeLabel, sideward, statistic, telling, ticksIn, trendOf, unitOf, upward } from '../src/visuals/axis.js';
 import { ownFiles } from '../src/app/r/[id]/cover.js';
 import { branches, day, dayEnd, dayStart, dayText, period, starts, toggle } from '../src/visuals/choice.js';
-import { display, fill, hues, pick, pictureIn, resource, shorten, takesTurns, wordless, wrap } from '../src/visuals/style.js';
+import { display, fill, font, hues, pick, pictureIn, resource, shorten, takesTurns, wordless, wrap } from '../src/visuals/style.js';
 import { barOf, best, layout, open, remove, resolve, split, start, swap } from '../src/visuals/tree.js';
 
-// The visuals themselves, drawn as text. Without a browser every letter is 6 pixels wide.
+// The visuals themselves, drawn as text. Without a browser every letter is 10 pixels wide, and only two fonts have the heights that they have in one.
 register('./jsx.mjs', import.meta.url);
-globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: t => ({ width: 6 * String(t).length }) }) }) };
+const HIGH = { DIN: [0.8275, 0.2], Letters: [1.079, 0.251] };
+globalThis.document = { createElement: () => { const context = { measureText(t) { const [, size, family] = /([\d.]+)px "?(\w+)/.exec(this.font) ?? [], [up, down] = HIGH[family] ?? []; return { width: 10 * String(t).length, ...(up && { fontBoundingBoxAscent: up * size, fontBoundingBoxDescent: down * size }) }; } }; return { getContext: () => context }; } };
 const drawn = Object.assign({}, ...await Promise.all(['Cards', 'Cartesian', 'Parts', 'Slicers', 'Tables', 'Tree'].map(name => import(`../src/visuals/${name}.jsx`)))), look = { dataColors: ['#118DFF', '#12239E'], text: {} };
 const draw = (name, data, { o = {}, v, ui, ...props } = {}) => renderToStaticMarkup(createElement(drawn[name], { v: { id: 'v', o, ...v }, o: fill(o, data), raw: o, data, theme: look, area: { width: 320, height: 300 }, ui: { isOn: () => true, isPicked: () => false, memo: {}, spots: new Map(), tip() {}, menu() {}, ...ui }, ...props }));
 
@@ -171,7 +172,6 @@ test('numbers and names as labels', () => {
   assert.equal(display(85000, { format: '#,0.####', units: 1 }), '85,000', 'no point without decimals');
   assert.equal(display(-0.0001, { format: '0.0%' }), '0.0%', 'no minus before a zero');
   assert.equal(display(null), '');
-  globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: t => ({ width: t.length * 10 }) }) }) };
   assert.equal(shorten('Furniture', 90), 'Furniture');
   assert.equal(shorten('Furniture', 50), 'Furn…');
   assert.equal(shorten('Furniture', 5), '');
@@ -180,7 +180,6 @@ test('numbers and names as labels', () => {
   const start = Date.now();
   assert.equal(wrap('word '.repeat(20_000), 100, 10, 'x')[2], 'word word…');
   assert.ok(Date.now() - start < 1000, 'a very long text');
-  delete globalThis.document;
 });
 
 // Measured in Desktop, and the same in the source of Microsoft's formatting package for custom visuals.
@@ -546,11 +545,64 @@ test('the scroll bar below columns is whole', () => {
   assert.doesNotMatch(box('columnChart'), /clip-path/);
 });
 
-test('a subtitle that goes over several lines takes the room of all of them', async () => {
-  const { Visual } = await import('../src/visuals/Visual.jsx');
-  globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: t => ({ width: 6 * t.length }) }) }) };
-  const room = letters => +/<svg[^>]* height="([\d.]+)"/.exec(renderToStaticMarkup(createElement(Visual, { v: { id: 'v', type: 'shape', width: 300, height: 200, o: { shape: [{ tileShape: 'line' }] }, box: { title: { text: 'Sales' }, subTitle: { text: 'x'.repeat(letters), fontSize: 9 } } }, ui: { report: 'r', theme: look, selections: {} } })))[1];
-  assert.equal(Math.round(room(40) - room(120)), Math.round(2 * 12 * 1.33), 'three lines instead of one');
+const { Visual, titlesOf } = await import('../src/visuals/Visual.jsx'), classes = { largeTitle: { fontSize: 14, fontFace: 'DIN' }, lightLabel: { fontSize: 10, fontFace: 'Letters' } };
+const framed = (box, { type = 'columnChart', ...v } = {}, text = classes) => renderToStaticMarkup(createElement(Visual, { v: { id: 'v', type, width: 300, height: 200, o: {}, box, ...v }, ui: { report: 'r', theme: { ...look, text }, selections: {} } }));
+
+test('a subtitle stays on one line unless the report lets it go over several, and then it takes the room of all of them', () => {
+  const room = (letters, titleWrap) => +/<svg[^>]* height="([\d.]+)"/.exec(framed({ title: { text: 'Sales' }, subTitle: { show: true, text: 'x'.repeat(letters), titleWrap } }, { type: 'shape', o: { shape: [{ tileShape: 'line' }] } }))[1];
+  assert.deepEqual([room(25), room(75), room(25, true), room(75, true)], [154, 154, 154, 120]);
+});
+
+test('a title and a subtitle say what those of Desktop say', () => {
+  const of = (title, under, groups = 'Month', values = 'Sales') => titlesOf(values, groups, title, under), on = { show: true };
+  assert.deepEqual([of({}), of({}, on), of({}, on, ''), of({ text: 'Own' }, on), of({}, { ...on, text: 'Own' }), of({ text: '' }, on), of({ text: '' }), of(undefined, on), of({}, on, 'Month', ''), of({ text: 'Own' }, on, 'Month', '')],
+    [['Sales by Month', ''], ['Sales', 'by Month'], ['Sales', ''], ['Own', 'Sales by Month'], ['Sales by Month', 'Own'], ['', 'Sales by Month'], ['', ''], ['', ''], ['Month', ''], ['Own', 'Month']]);
+  assert.deepEqual([of({}, { text: 'Sub' }), of({ text: 'Own' }, { text: 'Sub' })], [['Sales by Month', ''], ['Own', '']], 'a subtitle that nobody has turned on');
+});
+
+test('an automatic title names the values and the groups in the order of Desktop', () => {
+  const title = (type, roles) => /class="title"[^>]*>([^<]*)</.exec(framed({ title: {} }, { type, fields: Object.entries(roles).flatMap(([role, labels]) => labels.split(',').map(label => ({ role, label, ...(/^(Month|Branch|Kind)$/.test(label) && { type: 'string' }) }))) }))?.[1];
+  const wrong = [['gauge', { MaxValue: 'u16', MinValue: 'u04', TargetValue: 'Goal', Y: 'Amount' }, 'Amount, u04, u16 and Goal'], ['kpi', { Goal: 'Goal', Indicator: 'Amount', TrendLine: 'Month' }, 'Amount and Goal by Month'],
+    ['waterfallChart', { Breakdown: 'Branch', Category: 'Month', Y: 'Amount' }, 'Amount by Month and Branch'], ['treemap', { Details: 'Branch', Group: 'Month', Values: 'Amount' }, 'Amount by Month and Branch'],
+    ['scatterChart', { Category: 'Month', Series: 'Branch', Size: 'Amount', X: 'Amount', Y: 'Rate' }, 'Amount, Rate and Amount by Month and Branch'], ['lineStackedColumnComboChart', { Category: 'Month', Rows: 'Branch', Series: 'Kind', Y: 'Amount', Y2: 'Rate' }, 'Amount and Rate by Month, Kind and Branch'],
+    ['columnChart', { Category: 'Month', Tooltips: 'Amount,Revenue', Y: 'Amount' }, 'Amount, Amount and Revenue by Month'], ['custom', { rows: 'Month', html: 'Amount' }, 'Amount by Month'], ['advancedSlicerVisual', { Values: 'Month' }, 'Month'], ['listSlicer', { Values: 'Month' }, 'Month'], ['textSlicer', { Values: 'Month' }, 'Month'],
+    ['slicer', { Values: 'Month' }], ['card', { Values: 'Amount' }], ['multiRowCard', { Values: 'Month,Amount' }], ['tableEx', { Values: 'Month,Amount' }], ['cardVisual', { Data: 'Amount' }], ['decompositionTreeVisual', { Analyze: 'Amount', ExplainBy: 'Month' }]].filter(([type, roles, want]) => title(type, roles) !== want).map(([type, roles, want]) => `${type}: ${title(type, roles)}, not ${want}`);
+  assert.deepEqual(wrong, []);
+});
+
+test('what a visual shows begins as far below its titles as in Desktop', () => {
+  // The distance from the upper edge of the visual, without its border: what is above the title, every line, every space and the line between them.
+  const top = (box, text) => { const html = framed(box, {}, text), n = re => [...html.matchAll(re)].reduce((n, m) => n + m.slice(1).reduce((a, b) => a + +(b ?? 0), 0), 0); return n(/class="visual[^>]*?padding:([\d.]+)px/g) + n(/class="title" style="[^"]*?line-height:([\d.]+)px/g) + n(/class="title" style="[^"]*?margin-top:([\d.]+)px/g) + n(/<hr style="[^"]*?border-top:([\d.]+)px[^"]*?margin:([\d.]+)px/g) + n(/class="body" style="margin-top:([\d.]+)px/g); };
+  const on = { show: true }, set = s => ({ customizeSpacing: true, ...s }), title = {}, fields = [{ role: 'Y', label: 'Sales' }, { role: 'Category', label: 'Month', type: 'string' }];
+  const older = (...boxes) => boxes.map(b => top({ ...b })), own = { text: 'Sales' };
+  assert.deepEqual(older({}, { title: own }, { title: own, spacing: set() }, { title: own, spacing: set({ spaceBelowTitle: 0 }) }, { title: own, spacing: set({ spaceBelowTitle: 20 }) }, { title: own, spacing: { spaceBelowTitle: 20 } }, { title: own, spacing: set({ spaceBelowSubTitle: 20 }) }, { title: own, subTitle: { ...on, text: 'x' } }, { title: own, subTitle: { ...on, text: 'x' }, spacing: set({ verticalSpacing: 20 }) }, { title: own, subTitle: { ...on, text: 'x' }, spacing: set({ spaceBelowTitle: 20 }) },
+    { title: own, divider: on, spacing: set({ spaceBelowTitle: 20, spaceAboveDivider: 20, spaceAbovePlotArea: 20 }) }, { title: own, divider: on }), [5, 24, 24, 19, 39, 24, 24, 46, 76, 61, 60, 30]);
+  const fluent = { padding: { left: 16, top: 14, right: 16, bottom: 16 }, spacing: set({ spaceAboveSubtitle: 2, spaceAboveDivider: 16, spaceAbovePlotArea: 16, verticalSpacing: 2, spaceBelowSubTitle: 16 }) }, big = { ...own, fontSize: 15 }, under = { ...on, text: 'x', fontSize: 12 };
+  assert.deepEqual([fluent, { ...fluent, title: big }, { ...fluent, title: { ...big, text: '' }, subTitle: under }, { ...fluent, title: big, subTitle: under }, { ...fluent, title: big, subTitle: under, spacing: { ...fluent.spacing, spaceBelowTitle: 20, spaceBelowSubTitle: 20, spaceAbovePlotArea: 20 } },
+    { ...fluent, title: big, divider: on, spacing: { ...fluent.spacing, spaceAboveDivider: 20, spaceAbovePlotArea: 20 } }].map(b => top(b)), [14, 51, 51, 74, 78, 76]);
+});
+
+test('the colour behind a title goes from edge to edge and down to the chart, and a border without a colour is black', () => {
+  const look = box => /class="visual" [^>]*style="([^"]*)"/.exec(framed({ title: { text: 'Sales', background: '#FFF2CC' }, border: { show: true }, background: { show: true }, ...box }))[1];
+  assert.match(look({}), /background:linear-gradient\(#FFF2CC, #FFF2CC\) 0 0 \/ 100% 24px no-repeat, #FFFFFF.*border:1px solid #000000/);
+  assert.match(look({ subTitle: { show: true, text: 'x' }, divider: { show: true } }), /100% 46px no-repeat/);
+  assert.doesNotMatch(look({ title: { text: '', background: '#FFF2CC' } }), /gradient/);
+});
+
+test('the names of the web fonts of Power BI lead to the letters it draws', () => {
+  assert.deepEqual(['DIN', 'wf_standard-font, helvetica, arial, sans-serif', 'wf_standard-font_light, helvetica, arial, sans-serif', "'Segoe UI Semibold', wf_segoe-ui_semibold, helvetica, arial, sans-serif", undefined].map(font),
+    ['DIN, "Segoe UI", Selawik, sans-serif', 'DIN, "Segoe UI", Selawik, sans-serif', '"DIN Light", "Segoe UI", Selawik, sans-serif', '"Segoe UI Semibold", "Segoe UI", Selawik, sans-serif', '"Segoe UI", "Segoe UI", Selawik, sans-serif']);
+});
+
+test('the letters of a small chart get smaller in steps, as in Desktop', async () => {
+  const { limited } = await import('../src/visuals/style.js'), o = { labels: [{ fontSize: 40 }], legend: [{ id: 'x', fontSize: 10, titleFontSize: 40 }], dataPoint: [{ fontSize: 40 }] };
+  const at = side => limited(o, side, /^(labels|legend)$/);
+  assert.deepEqual([239, 240, 319, 320, 459, 460, 539, 540].map(n => at(n).labels[0].fontSize), [9, 12, 12, 16, 16, 24, 24, 40]);
+  // The labels of the data go by the room that the legend leaves.
+  const rows = ['New', 'Old'].map(k => ({ p0: 'Jan', t0: 'Jan', p1: k, t1: k, p2: 7, t2: '7' })), fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Series', label: 'Kind', type: 'string' }, { role: 'Y', label: 'Sales' }];
+  const size = (legend, responsive) => +/font-size="([\d.]+)"[^>]*>7</.exec(draw('Cartesian', { fields, rows }, { area: { width: 400, height: 250 }, v: { type: 'clusteredColumnChart' }, o: { general: [{ responsive }], labels: [{ show: true, fontSize: 12 }], legend: [{ show: legend }] } }))[1];
+  assert.deepEqual([size(false, true), size(true, true), size(true, false)], [16, 12, 16]);
+  assert.deepEqual([at(330), at(239).legend, at(600)], [{ labels: [{ fontSize: 16 }], legend: [{ id: 'x', fontSize: 10, titleFontSize: 16 }], dataPoint: [{ fontSize: 40 }] }, [{ id: 'x', fontSize: 9, titleFontSize: 9 }], o]);
 });
 
 test('small multiples fill their visual, and when it is too low the scroll bar covers nothing', () => {

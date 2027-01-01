@@ -1,5 +1,8 @@
 /* 'Segoe UI Bold' is a font name inside Power BI, not a Windows family name. */
 @font-face { font-family: 'Segoe UI Bold'; src: local('Segoe UI Bold'); }
+/* The DIN of Power BI's titles and big numbers. Windows has a DIN of its own, made here as wide and as high as that of Power BI. Other computers show these texts in the font of the page. */
+@font-face { font-family: DIN; src: local('Bahnschrift'); size-adjust: 90.5%; ascent-override: 91.4%; descent-override: 22.1%; line-gap-override: 0%; }
+@font-face { font-family: 'DIN Light'; src: local('Bahnschrift'); font-variation-settings: 'wght' 300; size-adjust: 90.5%; ascent-override: 91.4%; descent-override: 22.1%; line-gap-override: 0%; }
 
 /* OpenPBI's own screens. A report page keeps the colours of the report in both themes. */
 :root {

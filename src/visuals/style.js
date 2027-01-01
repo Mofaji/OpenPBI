@@ -15,7 +15,8 @@ export function hues(theme, field, values) {
 export const INK = 'var(--page-ink, #252423)', SOFT = 'var(--page-soft, #605E5C)';
 export const pt = size => size * 4 / 3; // Power BI stores points, the page is in pixels
 export const alpha = (hex, transparency = 0) => !hex ? 'transparent' : transparency && /^#/.test(hex) ? hex.slice(0, 7) + Math.round(255 * (1 - transparency / 100)).toString(16).padStart(2, '0') : hex;
-export const font = family => `${(family ?? 'Segoe UI').replace(/^'([^']+)'.*$/, '$1')}, "Segoe UI", Selawik, sans-serif`.replace(/^([^'",]+ [^'",]*),/, '"$1",');
+// A report can also name the web fonts of Power BI, wf_standard-font and its light form; they are DIN, which globals.css makes.
+export const font = family => `${(family ?? 'Segoe UI').replace(/^'([^']+)'.*$/, '$1').replace(/^wf_standard-font(_light)?\b.*/, (_, light) => light ? 'DIN Light' : 'DIN')}, "Segoe UI", Selawik, sans-serif`.replace(/^([^'",]+ [^'",]*),/, '"$1",');
 export const resource = (report, url) => typeof url !== 'string' ? undefined : url.startsWith('res:') ? `/api/reports/${report}/resources/${encodeURIComponent(url.slice(4)).replace(/[()']/g, c => '%' + c.charCodeAt(0).toString(16))}` // brackets and quotes would end the address in a style sheet
   : /^data:image\/svg\+xml(?!;base64)/i.test(url) ? url.replaceAll('#', '%23') // a plain # would end the address
   : /^(https:|data:image\/)/i.test(url) ? url : /^\s*<svg/i.test(url) ? 'data:image/svg+xml;utf8,' + encodeURIComponent(url) : undefined;
@@ -103,12 +104,24 @@ export function textWidth(text, size, family, bold) {
   context.font = `${bold ? '700 ' : ''}${size}px ${family}`;
   return context.measureText(text).width;
 }
-// How high a line of this font is: 1.33 times its size for Segoe UI, less for Consolas or Arial.
+// How high a line of this font is: 1.33 times its size for Segoe UI, less for Consolas or Arial. Browsers, and so Desktop, take whole pixels above and below the foot of the letters.
 const highs = {};
 export function textHeight(size, family) {
-  if (!highs[family]) { textWidth('', 100, family); const m = canvas.getContext('2d').measureText('x'); highs[family] = (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent) / 100 || lineHeight; }
-  return size * highs[family];
+  if (!highs[family]) { textWidth('', 100, family); const m = canvas.getContext('2d').measureText('x'); highs[family] = m.fontBoundingBoxAscent ? [m.fontBoundingBoxAscent / 100, m.fontBoundingBoxDescent / 100] : []; }
+  const [up, down] = highs[family];
+  return up ? Math.round(size * up) + Math.round(size * down) : size * lineHeight;
 }
+// On how many lines a browser writes a text: it breaks between words, and inside a word only when that is longer than a line.
+export const linesIn = (text, room, size, family, bold) => String(text).split('\n').reduce((n, part) => {
+  let line = '';
+  for (const word of part.split(' ')) {
+    const next = line && line + ' ' + word;
+    if (next && textWidth(next, size, family, bold) <= room) { line = next; continue; }
+    if (next) n++;
+    n += Math.max(1, Math.ceil(textWidth(word, size, family, bold) / room)) - 1; line = word;
+  }
+  return n + 1;
+}, 0);
 export function shorten(text, room, size, family) {
   if (textWidth(text, size, family) <= room) return text;
   let n = 0; // the most letters that fit, found by halving: a comment in a row can have thousands
@@ -123,6 +136,13 @@ export function wrap(text, room, size, family, max = 3) {
     if (lines.at(-1) && lines.length < max && textWidth(next, size, family) > room) lines.push(word); else lines[lines.length - 1] = next;
   }
   return lines.map(l => shorten(l, room, size, family));
+}
+
+// In a small chart Desktop keeps the letters small, in steps by the smaller side of its room, as measured.
+const SMALL = [[240, 9], [320, 12], [460, 16], [540, 24]];
+export function limited(o, side, groups) {
+  const most = SMALL.find(([below]) => side < below)?.[1];
+  return most ? Object.fromEntries(Object.entries(o).map(([k, list]) => [k, groups.test(k) ? list.map(e => Object.fromEntries(Object.entries(e).map(([n, x]) => [n, /fontSize$/i.test(n) && x > most ? most : x]))) : list])) : o;
 }
 
 const SCALES = [[1e12, 'T'], [1e9, 'bn'], [1e6, 'M'], [1e3, 'K']];

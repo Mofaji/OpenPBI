@@ -222,7 +222,7 @@ function loadPackages(root) {
       packages[guid] = {
         file, version: createHash('sha256').update(text).digest('hex').slice(0, 12), name: String(visual.displayName ?? visual.name ?? guid).slice(0, 200),
         limit: Math.min(30_000, mapping.table ? count(mapping.table.rows) : mapping.matrix ? count(mapping.matrix.rows) : count(mapping.categorical?.categories) * (mapping.categorical?.values?.group ? count(mapping.categorical.values.group) : 1)),
-        marks: !!capabilities.supportsHighlight && !!mapping.categorical, levels: mapping.matrix?.rows?.for?.in, group: mapping.categorical?.values?.group?.by,
+        unnamed: capabilities.suppressDefaultTitle === true, marks: !!capabilities.supportsHighlight && !!mapping.categorical, levels: mapping.matrix?.rows?.for?.in, group: mapping.categorical?.values?.group?.by,
         filters: Object.values(capabilities.objects ?? {}).some(o => Object.values(o.properties ?? {}).some(p => p.type?.filter)),
       };
     } catch { /* a package that cannot be read: the visual shows its name */ }
@@ -510,7 +510,7 @@ function readVisual(v, theme, model, packages) {
   }
   const alt = convert(visualContainerObjects.general).find(g => g.altText !== undefined)?.altText;
   if (alt) browser.alt = alt;
-  if (pack) browser.custom = { guid: visualType, version: pack.version, name: pack.name, ...(pack.marks && { marks: true }) };
+  if (pack) browser.custom = { guid: visualType, version: pack.version, name: pack.name, ...(pack.unnamed && { unnamed: true }), ...(pack.marks && { marks: true }) };
   const twins = pack && fields.flatMap((f, i) => { const first = fields.findIndex(g => g.ref === f.ref); return first < i ? [[i, first]] : []; }); // Power BI gives a field in two roles only once
   if (twins?.length) browser.custom.twins = Object.fromEntries(twins);
   if (pack && !unsupported) {

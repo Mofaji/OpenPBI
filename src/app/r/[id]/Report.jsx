@@ -70,7 +70,10 @@ function Report({ id, name, refreshed, published, cover, definition, place, edit
   }, []);
   // 'page', 'width' or a number. The report says how it starts; the reader's own choice stays for all pages.
   const [chosen, setZoom] = useState(null), [dialog, setDialog] = useState(null), zoom = chosen ?? (page.fit === 'ActualSize' ? 1 : page.fit === 'FitToWidth' ? 'width' : 'page');
-  const scale = !room ? 0 : zoom === 'page' ? Math.min(room.width / page.width, room.height / page.height) : zoom === 'width' ? room.width / page.width : zoom;
+  // Texts are measured to place them, so their fonts come before the first page.
+  const [lettered, setLettered] = useState(false);
+  useEffect(() => { Promise.allSettled(['DIN', '"DIN Light"', '"Segoe UI Bold"'].map(f => document.fonts.load('16px ' + f))).then(() => setLettered(true)); }, []);
+  const scale = !room || !lettered ? 0 : zoom === 'page' ? Math.min(room.width / page.width, room.height / page.height) : zoom === 'width' ? room.width / page.width : zoom;
   const step = way => setZoom(way > 0 ? STEPS.find(z => z > scale + 0.005) ?? 4 : STEPS.findLast(z => z < scale - 0.005) ?? 0.1);
   // Ctrl and the wheel, or two fingers on a touchpad: the point under the pointer stays where it is.
   const hold = useRef(null), now = useRef(scale);

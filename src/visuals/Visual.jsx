@@ -6,7 +6,7 @@ import { Card, CardNew, MultiRowCard } from './Cards.jsx';
 import { Cartesian } from './Cartesian.jsx';
 import { Funnel, Gantt, Gauge, Kpi, Pie, Treemap } from './Parts.jsx';
 import { ButtonSlicer, Slicer } from './Slicers.jsx';
-import { alpha, cutNote, fill, font, pt, SOFT, wordless } from './style.js';
+import { alpha, cutNote, fill, font, limited, linesIn, pt, SOFT, textHeight, wordless } from './style.js';
 import { Matrix, Table } from './Tables.jsx';
 import { Tree } from './Tree.jsx';
 
@@ -67,14 +67,12 @@ const BODY = {
 };
 const NAMES = { qnaVisual: 'Q&A', keyDriversVisual: 'Key influencers', scriptVisual: 'R visual', pythonVisual: 'Python visual', PowerApps: 'Power Apps', rdlVisual: 'Paginated report', scorecard: 'Metrics', FlowVisual: 'Power Automate' };
 const STILL = new Set(['shape', 'basicShape', 'textbox', 'aiNarratives', 'card']), SLICER = new Set(['slicer', 'listSlicer', 'advancedSlicerVisual', 'textSlicer']);
-const QUIET = new Set([...STILL, ...SLICER, 'actionButton', 'image', 'pageNavigator', 'bookmarkNavigator', 'cardVisual', 'multiRowCard']); // no title of their own, no tooltip unless the report sets one
+const QUIET = new Set([...STILL, ...SLICER, 'actionButton', 'image', 'pageNavigator', 'bookmarkNavigator', 'cardVisual', 'multiRowCard']); // no tooltip unless the report sets one
+const UNNAMED = new Set([...QUIET, 'tableEx', 'pivotTable', 'decompositionTreeVisual', 'deneb']); for (const type of ['listSlicer', 'advancedSlicerVisual', 'textSlicer']) UNNAMED.delete(type); // no title but the one that the report writes
 
 const DRAWN = new Set(['shape', 'basicShape', 'actionButton', 'pageNavigator', 'bookmarkNavigator', 'textbox', 'aiNarratives', 'image']); // these need no data; any other visual without fields stays empty
 const BARE = new Set(['shape', 'basicShape', 'actionButton', 'pageNavigator', 'bookmarkNavigator']);
 const LISTS = new Set(['tableEx', 'pivotTable', 'slicer', 'listSlicer', 'textSlicer']); // these say at their end that rows are missing, all others below
-
-// In a low chart Desktop makes the letters of the axes, the legend and the labels no larger than 9 points.
-const small = o => Object.fromEntries(Object.entries(o).map(([k, list]) => [k, /^(categoryAxis|valueAxis|legend|labels|totals|categoryLabels)$/.test(k) ? list.map(e => Object.fromEntries(Object.entries(e).map(([n, x]) => [n, /fontSize$/i.test(n) && x > 9 ? 9 : x]))) : list]));
 
 // A click in another visual marks its share of these, as in Desktop, and filters all the others.
 const MARKED = /bar|column|pie|donut|funnel|ribbon|treemap|decomposition/i;
@@ -87,7 +85,22 @@ export function join(whole, share, fields) {
   return { ...whole, lost: whole.lost || share.lost, rows: mark(whole.rows, share.rows), ...(whole.levels && { levels: whole.levels.map((l, i) => ({ ...l, rows: mark(l.rows, share.levels?.[i]?.rows ?? []) })) }) };
 }
 
-const listOf = names => names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0] ?? '';
+// The names of these fields, in the order of the places that Desktop has for them: whatever the order in the file, the small multiples and the values of the tooltip come last.
+const PLACES = ['Category', 'Group', 'TrendLine', 'Series', 'Breakdown', 'Details', 'Rows', 'X', 'Y', 'Y2', 'Size', 'MinValue', 'MaxValue', 'TargetValue', 'Indicator', 'Goal', 'Tooltips'];
+const listOf = fields => { const names = [...fields].sort((a, b) => PLACES.indexOf(a.role) - PLACES.indexOf(b.role)).map(f => f.label); return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0] ?? ''; };
+// What the title and the subtitle say, as measured in Desktop. Without a title there is no subtitle either. When neither has words of its own, the title names the values and the subtitle the groups; otherwise the one without words names all.
+export function titlesOf(values, groups, title, under) {
+  if (!title) return ['', ''];
+  const by = values && groups && 'by ' + groups, all = [values || groups, by].filter(Boolean).join(' '), on = under?.show === true, free = on && under.text === undefined;
+  return [title.text ?? (free ? values || groups : all), !on ? '' : under.text ?? (title.text === undefined ? by : all)];
+}
+// How such a text looks, and how much room it takes. It stays on one line unless the theme or the report lets it wrap.
+function wordsOf(text, own, { fontSize, fontFace, color } = {}, room) {
+  if (!text) return { height: 0 };
+  const size = pt(own.fontSize ?? fontSize ?? 12), family = font(own.fontFamily ?? fontFace), line = textHeight(size, family), wraps = own.titleWrap === true;
+  return { height: line * (wraps ? linesIn(text, room, size, family, own.bold) : 1), style: { fontFamily: family, fontSize: size, lineHeight: line + 'px', fontWeight: own.bold ? 700 : 400, fontStyle: own.italic ? 'italic' : undefined, textDecoration: own.underline ? 'underline' : undefined,
+    color: own.fontColor ?? color, textAlign: own.alignment ?? 'left', whiteSpace: wraps ? 'pre-wrap' : 'nowrap', textOverflow: 'ellipsis' } };
+}
 
 export function Visual({ v, ui }) {
   const [view, setView] = useState(null), [order, setOrder] = useState(null), [raised, raise] = useState(false), spots = useRef(new Map()); // view: { open, point } after drilling; order: of a table, after a click on a header
@@ -103,16 +116,15 @@ export function Visual({ v, ui }) {
   if (error) return <div className="visual unsupported" role="alert" style={box}><span>{error}</span></div>;
 
   const fields = answer?.fields ?? v.fields ?? [], data = answer && { ...answer, fields: view ? fields.map((f, i) => f.type ? { ...f, closed: !view.open.includes(i) } : f) : fields };
-  const { title, subTitle, divider, spacing = {}, background, border: rim, padding, dropShadow: shadow } = fill(v.box, data), border = rim?.show && rim, dropShadow = shadow?.show && shadow; // a theme can give a border a width without showing it
-  // Desktop's own space around what a visual shows, when neither the report nor its theme sets one.
-  const p = v.o?.shape?.some(s => s.tileShape === 'line') ? {} : { ...(!BARE.has(v.type) && { top: 5, right: 5, bottom: 5, left: 5 }), ...padding }, alt = fill(v.alt, data), link = v.box.visualLink && fill(v.box.visualLink, data), edge = border ? border.width ?? 1 : 0;
-  const measures = [...new Set(fields.filter(f => !f.type && f.role !== 'Tooltips').map(f => f.label))], split = [...new Set(groupsOf(data?.fields ?? fields).map(i => fields[i]).filter(f => f.role !== 'Tooltips').map(f => f.label))];
-  const auto = QUIET.has(v.type) || ['deneb', 'custom', 'tableEx', 'pivotTable'].includes(v.type) ? '' : [listOf(measures), listOf(split)].filter(Boolean).join(' by '), heading = title && (title.text ?? auto);
+  const { title, subTitle, divider, spacing, background, border: rim, padding, dropShadow: shadow } = fill(v.box, data), border = rim?.show && rim, dropShadow = shadow?.show && shadow; // a theme can give a border a width without showing it
+  const shown = data?.fields ?? fields, unnamed = UNNAMED.has(v.type) || v.custom?.unnamed, [heading, second] = titlesOf(unnamed ? '' : listOf(fields.filter(f => !f.type)), unnamed ? '' : listOf(fields.filter((f, i) => f.type && f.role !== 'Tooltips' && !shown[i].closed)), title, subTitle);
+  // Desktop's own space around what a visual shows, when neither the report nor its theme sets one. A title has none above it.
+  const p = v.o?.shape?.some(s => s.tileShape === 'line') ? {} : { ...(!BARE.has(v.type) && { top: heading || second ? 0 : 5, right: 5, bottom: 5, left: 5 }), ...padding }, alt = fill(v.alt, data), link = v.box.visualLink && fill(v.box.visualLink, data), edge = border ? border.width ?? 1 : 0;
   const area = { width: v.width - (p.left ?? 0) - (p.right ?? 0) - edge * 2, height: v.height - (p.top ?? 0) - (p.bottom ?? 0) - edge * 2 };
-  const ts = pt(title?.fontSize ?? theme.text.title?.fontSize ?? 12), second = subTitle && (subTitle.text ?? (title?.text && subTitle.show === true ? auto : '')), under = second && { ...subTitle, text: second },  us = pt(under?.fontSize ?? 10);
-  // The space under the titles, as in Desktop when the report or its theme sets it.
-  const ruled = divider?.show === true, above = spacing.customizeSpacing ? spacing.spaceAboveDivider ?? 4 : 4;
-  const gap = (heading || under) && spacing.customizeSpacing ? (ruled || under ? spacing.spaceAbovePlotArea ?? spacing.spaceBelowSubTitle : spacing.spaceBelowTitle) ?? 0 : 0;
+  // The titles, the line below them, and the spaces between all of these, as measured in Desktop: 5 pixels each, unless the report or its theme sets others.
+  const head = wordsOf(heading, title, theme.text.largeTitle, area.width), under = wordsOf(second, subTitle, theme.text.lightLabel, area.width), ruled = divider?.show === true && (divider.width ?? 1), set = spacing?.customizeSpacing ? spacing : {}, air = set.verticalSpacing ?? 5;
+  const between = heading && second ? set.spaceAboveSubtitle ?? set.spaceBelowTitle ?? air : 0, above = ruled ? set.spaceAboveDivider ?? air : 0, gap = heading || second || ruled ? set.spaceAbovePlotArea ?? (second ? set.spaceBelowSubTitle : set.spaceBelowTitle) ?? air : 0;
+  const high = head.height + between + under.height, ground = (heading || second) && title.background; // ground: a colour behind the titles, from edge to edge
 
   const tip = v.box.visualTooltip, tipPage = tip && tip.type !== 'Default' && tip.section, hasTip = tip !== false && (tipPage || !QUIET.has(v.type) || fields.some(f => f.role === 'Tooltips'));
   const rows = data?.rows ?? [], note = data ? cutNote(data, v.type === 'kpi' ? 'last' : 'first') : '', below = !!note && !LISTS.has(v.type), mine = ui.cross?.visual === v.id && ui.cross.points;
@@ -151,7 +163,7 @@ export function Visual({ v, ui }) {
     if (next !== undefined && point) items.push(['Drill down', () => setView({ open: [...others, next], point: { ...view?.point, [now]: point[now] } })]);
     if (next !== undefined) items.push(['Go to the next level', () => setView({ open: [...others, next], point: view?.point })], ['Expand to the next level', () => setView({ open: [...(view?.open ?? groupsOf(fields)), next], point: view?.point })]);
     if (view) items.push(['Back to the first level', () => setView(null)]);
-    if (rows.length && !QUIET.has(v.type)) items.push(['Show as a table', () => ui.table({ title: heading || alt || v.custom?.name || v.type, data, note })]);
+    if (rows.length && !QUIET.has(v.type)) items.push(['Show as a table', () => ui.table({ title: spoken || alt || v.custom?.name || v.type, data, note })]);
     if (!items.length) return;
     event.preventDefault();
     const { left, bottom } = event.currentTarget.getBoundingClientRect();
@@ -165,7 +177,7 @@ export function Visual({ v, ui }) {
     const same = q => JSON.stringify(q) === JSON.stringify(point), on = mine && mine.some(same);
     ui.select(v.id, event.ctrlKey || event.metaKey ? (on ? mine.filter(q => !same(q)) : [...(mine || []), point]) : on && mine.length === 1 ? [] : [point]);
   };
-  const Body = BODY[v.type] ?? Cartesian, chart = !QUIET.has(v.type) && !['tableEx', 'pivotTable', 'decompositionTreeVisual', 'custom'].includes(v.type), still = STILL.has(v.type) && !link && !hasTip;
+  const spoken = [heading, second].filter(Boolean).join(title?.text ? '. ' : ' '), Body = BODY[v.type] ?? Cartesian, chart = !QUIET.has(v.type) && !['tableEx', 'pivotTable', 'decompositionTreeVisual', 'custom'].includes(v.type), still = STILL.has(v.type) && !link && !hasTip;
   const own = { ...ui, isOn: i => !mine || i === undefined || (o => mine.some(q => Object.entries(q).every(([k, x]) => o?.['p' + k] === x)))(rows[i]), memo: ui.memo, sort: setOrder };
   // For a visual with levels of its own: the rows of one view, each with its marked share.
   own.spots = spots.current; own.marked = !!marks && !!share.data; own.chosen = mine?.[0];
@@ -177,18 +189,17 @@ export function Visual({ v, ui }) {
   // For a custom visual, which tells itself what is under the pointer.
   own.open = menu;
   own.tell = t => { if (!t || tip === false) return ui.tip(null); if (!tipPage && !t.lines?.length) return; ui.tip({ x: t.x, y: t.y, look: tip || {}, ...(tipPage ? { key: v.id + JSON.stringify(t.points), page: tipPage, from: { ...body, points: t.points.slice(0, 1) } } : { key: v.id + JSON.stringify(t.lines), lines: t.lines }) }); };
-  const looks = chart && v.o?.general?.some(g => g.responsive) && area.height < 240 ? small(v.o) : v.o;
-  const inner = { ...area, height: Math.max(10, area.height - (heading ? textHeight(heading, area.width, ts, font(title.fontFamily ?? theme.text.title?.fontFace), title) : 0) - (under ? textHeight(second, area.width, us, font(under.fontFamily), under) + 2 : 0) - (ruled ? above + (divider.width ?? 1) : 0) - gap - (below ? 16 : 0)) };
+  const inner = { ...area, height: Math.max(10, area.height - high - above - (ruled || 0) - gap - (below ? 16 : 0)) };
+  const looks = chart && v.o?.general?.some(g => g.responsive) ? limited(v.o, Math.min(inner.width, inner.height), /^(categoryAxis|valueAxis|y2Axis|legend|labels|totals|categoryLabels|subheader)$/) : v.o;
   return (
     <div className={`visual${still ? ' still' : ''}${link && !['actionButton', 'image'].includes(v.type) ? ' link' : ''}`} aria-busy={loading || (v.slicers && !data) || undefined} data-visual={v.id}
-      {...(!['actionButton', 'image', 'deneb'].includes(v.type) && !SLICER.has(v.type) && (alt || chart) && { role: STILL.has(v.type) || chart ? 'img' : 'group', 'aria-label': (alt || heading || v.type) + (below ? '. ' + note : '') })} {...(chart && { tabIndex: 0, onKeyDown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) menu(e); } })}
+      {...(!['actionButton', 'image', 'deneb'].includes(v.type) && !SLICER.has(v.type) && (alt || chart) && { role: STILL.has(v.type) || chart ? 'img' : 'group', 'aria-label': (alt || spoken || v.type) + (below ? '. ' + note : '') })} {...(chart && { tabIndex: 0, onKeyDown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) menu(e); } })}
       onPointerMove={hasTip ? over : undefined} onPointerLeave={hasTip ? () => ui.tip(null) : undefined} onClick={link && v.type !== 'actionButton' && v.type !== 'image' ? () => ui.follow(link) : click} onContextMenu={data && !SLICER.has(v.type) ? e => menu(e, at(e)) : undefined}
       style={{ ...box, padding: [p.top ?? 0, p.right ?? 0, p.bottom ?? 0, p.left ?? 0].map(n => n + 'px').join(' '), boxShadow: dropShadow ? shadowOf(dropShadow) : undefined,
-        background: background && alpha(background.color ?? '#FFFFFF', background.transparency), '--paper': background && !background.transparency ? background.color ?? '#FFFFFF' : undefined, borderRadius: border?.radius, border: border && `${edge}px solid ${border.color ?? '#E6E6E6'}` }}>
-      {heading && <div className="title" style={{ fontFamily: font(title.fontFamily ?? theme.text.title?.fontFace), fontSize: ts, fontWeight: title.bold ? 700 : 400, fontStyle: title.italic ? 'italic' : undefined,
-        color: title.fontColor ?? theme.text.title?.color, textAlign: title.alignment ?? 'left', background: title.background, whiteSpace: title.titleWrap === false ? 'nowrap' : 'pre-wrap' }}>{heading}</div>}
-      {under && <div className="title" style={{ fontFamily: font(under.fontFamily), fontSize: us, color: under.fontColor ?? SOFT, textAlign: under.alignment ?? 'left', marginTop: 2, whiteSpace: under.titleWrap === false ? 'nowrap' : 'pre-wrap' }}>{under.text}</div>}
-      {ruled && <hr style={{ border: 0, borderTop: `${divider.width ?? 1}px solid ${divider.color ?? '#E6E6E6'}`, margin: divider.ignorePadding === false ? `${above}px 0 0` : `${above}px -${p.right ?? 0}px 0 -${p.left ?? 0}px` }} />}
+        background: [ground && `linear-gradient(${ground}, ${ground}) 0 0 / 100% ${(p.top ?? 0) + high + (above || gap)}px no-repeat`, background && alpha(background.color ?? '#FFFFFF', background.transparency)].filter(Boolean).join(', ') || undefined, '--paper': background && !background.transparency ? background.color ?? '#FFFFFF' : undefined, borderRadius: border?.radius, border: border && `${edge}px solid ${border.color ?? '#000000'}` }}>
+      {heading && <div className="title" style={head.style}>{heading}</div>}
+      {second && <div className="title" style={{ ...under.style, marginTop: between || undefined }}>{second}</div>}
+      {ruled && <hr style={{ border: 0, borderTop: `${ruled}px ${divider.style ?? 'solid'} ${divider.color ?? SOFT}`, margin: divider.ignorePadding === false ? `${above}px 0 0` : `${above}px -${p.right ?? 0}px 0 -${p.left ?? 0}px` }} />}
       <div className="body" style={{ marginTop: gap || undefined }}>
         {(data || !v.slicers && (DRAWN.has(v.type) || v.custom)) && <Suspense fallback={<span aria-busy="true" />}><Body v={v} o={fill(looks, data)} raw={looks} data={data} theme={theme} area={inner} alt={alt} link={link} ui={own} report={report} raise={raise}
           chosen={ui.selections[v.slicerKey] ?? v.selected} onSelect={choice => ui.slice(v.slicerKey, choice)} /></Suspense>}
@@ -205,12 +216,4 @@ export function shadowOf(s) {
   const own = /^custom$/i.test(s.preset ?? (s.shadowDistance === undefined ? '' : 'custom')), angle = (own ? s.angle ?? 90 : FALLS[s.preset] ?? 45) * Math.PI / 180, far = own ? s.shadowDistance ?? 1 : s.preset === 'Center' ? 0 : 10;
   const px = n => Math.round(n * 10) / 10 + 'px';
   return `${s.position === 'Inner' ? 'inset ' : ''}${px(Math.cos(angle) * far)} ${px(Math.sin(angle) * far)} ${px(own ? s.shadowBlur ?? 3 : 10)} ${px(own ? s.shadowSpread ?? 0 : 3)} ${alpha(s.color ?? '#000000', own ? s.transparency ?? 86 : 70)}`;
-}
-
-// ponytail: counts lines by average width; a title close to the edge can be one line off.
-function textHeight(text, width, size, family, { titleWrap }) {
-  if (titleWrap === false) return size * 1.33;
-  const context = (textHeight.canvas ??= document.createElement('canvas')).getContext('2d');
-  context.font = `${size}px ${family}`;
-  return String(text).split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(context.measureText(l).width / width)), 0) * size * 1.33;
 }

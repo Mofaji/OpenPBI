@@ -82,11 +82,12 @@ test('a report with a custom visual: its code stays a file, and its fields are s
     const code = 'powerbi.visuals.plugins.pick1 = {}', pack = (guid, capabilities, more) => put(`CustomVisuals/${guid}/resources/${guid}.pbiviz.json`, { visual: { guid, displayName: 'Pick' }, capabilities, content: { js: code }, ...more });
     put('definition/report.json', {}); put('definition/pages/pages.json', { pageOrder: ['p'], activePageName: 'p' }); put('definition/pages/p/page.json', { name: 'p', displayName: 'P', width: 100, height: 100 });
     const rows = count => ({ dataViewMappings: [{ table: { rows: { ...bind('cols'), dataReductionAlgorithm: { top: { count } } } } }] });
-    pack('pick1', { ...rows(1e6), objects: { general: { properties: { filter: { type: { filter: true } } } } } }); pack('small1', rows(50)); pack('liar1', rows(50), { visual: { guid: 'pick1' } });
+    pack('pick1', { ...rows(1e6), objects: { general: { properties: { filter: { type: { filter: true } } } } } }); pack('small1', { ...rows(50), suppressDefaultTitle: true }); pack('liar1', rows(50), { visual: { guid: 'pick1' } });
     const saved = { Version: 2, From: [{ Name: 's', Entity: 'Staff', Type: 0 }], Where: [{ Condition: { In: { Expressions: [{ Column: { Expression: { SourceRef: { Source: 's' } }, Property: 'Team' } }], Values: [[{ Literal: { Value: "'North'" } }]] } } }] };
     visual('a', 'pick1', { objects: { general: [{ properties: { filter: { filter: saved } } }] } }); visual('b', 'small1'); visual('c', 'liar1'); visual('d', 'gone1');
     const { browser, server, packages } = loadDefinition(root, model), [a, b, c, d] = ['a', 'b', 'c', 'd'].map(id => browser.pages[0].visuals.find(v => v.id === id));
     assert.deepEqual([a.type, b.type, !!c.unsupported, !!d.unsupported], ['custom', 'custom', true, true], 'no code, or code that says it is another one');
+    assert.deepEqual([a.custom.unnamed, b.custom.unnamed], [undefined, true], 'it says itself that it wants no automatic title');
     assert.deepEqual(a.custom.slicers, [{ key: 'p/a#0', field: 0, chosen: [] }, { key: 'p/a#1', field: 1, chosen: [['North']] }]);
     assert.deepEqual(b.slicers.filter(k => k.startsWith('p/a')), ['p/a#0', 'p/a#1']); assert.ok(!a.slicers.includes('p/a#0'), 'a visual does not filter itself');
     assert.deepEqual([server.p.a.limit, server.p.b.limit], [30_000, 50], 'as many rows as the visual asks for, up to what Power BI gives');
