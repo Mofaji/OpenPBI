@@ -1,0 +1,42 @@
+// What a visual gets when the data has more rows than it loads: the right ones, in the right order, and word that some are missing. With a real engine and a report as Desktop saves it.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test, { after } from 'node:test';
+import { DuckDBInstance } from '@duckdb/node-api';
+import { openReport } from '../src/engine/engine.mjs';
+import { loadDefinition } from '../src/server/definition.mjs';
+import { queryVisual } from '../src/server/query.mjs';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-rows-')), put = (file, value) => { const at = path.join(dir, 'report', 'definition', file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, JSON.stringify(value)); };
+const column = (name, dataType, more) => ({ name, dataType, sourceColumn: name, ...more }), measure = (name, expression) => ({ name, expression, formatString: '#,0' });
+const model = { culture: 'en-US', roles: [], relationships: [], tables: [
+  { name: 'Day', columns: [column('Day', 'dateTime'), column('Steps', 'int64')], measures: [measure('Steps of the day', 'SUM(Day[Steps])')] },
+  { name: 'Shop', columns: [column('Shop', 'string'), column('Size', 'string', { sortByColumn: 'Order' }), column('Order', 'int64'), column('Sales', 'int64')], measures: [measure('Sold', 'SUM(Shop[Sales])')] },
+] };
+fs.writeFileSync(path.join(dir, 'model.json'), JSON.stringify({ model }));
+{
+  const db = await DuckDBInstance.create(path.join(dir, 'data.duckdb')), con = await db.connect();
+  await con.run(`CREATE TABLE "Day" AS SELECT (DATE '2012-01-01' + n::INT)::TIMESTAMP AS "Day", n::BIGINT AS "Steps" FROM range(5000) t(n)`);
+  // The sales of the shops go up and down with their number, and every one is there once.
+  await con.run(`CREATE TABLE "Shop" AS SELECT printf('Shop %04d', n) AS "Shop", ['Large', 'Small', 'Medium'][n % 3 + 1] AS "Size", [3, 1, 2][n % 3 + 1]::BIGINT AS "Order", (n * 7919 % 10007)::BIGINT AS "Sales" FROM range(1, 2501) t(n)`);
+  con.closeSync(); db.closeSync();
+}
+const M = name => ({ Measure: { Expression: { SourceRef: { Entity: 'Any' } }, Property: name } }), C = (table, name) => ({ Column: { Expression: { SourceRef: { Entity: table } }, Property: name } });
+const visual = (name, visualType, roles, sort) => put(`pages/p/visuals/${name}/visual.json`, { name, position: { x: 0, y: 0, z: 0, width: 300, height: 200 }, visual: { visualType, query: {
+  queryState: Object.fromEntries(Object.entries(roles).map(([role, fields]) => [role, { projections: fields.map((field, i) => ({ field, queryRef: role + i, nativeQueryRef: role + i })) }])), ...(sort && { sortDefinition: { sort: [{ field: sort[0], direction: sort[1] }] } }) } } });
+put('report.json', {}); put('pages/pages.json', { pageOrder: ['p'], activePageName: 'p' }); put('pages/p/page.json', { name: 'p', displayName: 'P', width: 1280, height: 720 });
+visual('kpi', 'kpi', { Indicator: [M('Steps of the day')], TrendLine: [C('Day', 'Day')] });
+visual('plain kpi', 'kpi', { Indicator: [M('Steps of the day')] });
+
+const engine = await openReport(dir), { server } = loadDefinition(path.join(dir, 'report'), model), report = { engine, cache: new Map(), who: { unrestricted: true } };
+after(() => { engine.close(); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch { /* Windows may still hold a file */ } });
+const ask = (name, state) => queryVisual(report, server.p[name], state);
+
+test('a KPI ends with the last day, however many days there are', async () => {
+  const { rows, more } = await ask('kpi'), days = rows.map(r => r.p1.slice(0, 10));
+  assert.deepEqual([rows.length, more, days[0], days.at(-1), rows.at(-1).p0], [3500, true, '2016-02-09', '2025-09-08', 4999]);
+  assert.deepEqual(days, days.toSorted(), 'the days follow each other');
+  assert.deepEqual(await ask('plain kpi'), { props: {}, more: false, rows: [{ p0: 12497500, t0: '12,497,500' }] });
+});

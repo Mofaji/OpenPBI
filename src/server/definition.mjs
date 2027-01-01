@@ -495,7 +495,7 @@ function readVisual(v, theme, model, packages) {
   // A slicer from one value to another only needs the lowest and the highest.
   const range = type === 'slicer' && ['Between', 'Before', 'After', 'RelativeDatePicker'].includes(o('data').mode) && fields.length > 0 && ['int64', 'double', 'decimal', 'dateTime'].includes(fields[0].type);
   if (range) browser.range = true;
-  return { browser, query: { type, fields: needsData ? fields : [], bindings, sort, levels, limit, parameters, ...(range && { range }), ...(type === 'pivotTable' && { totals: { rowSubtotals: o('subTotals').rowSubtotals ?? true, columnSubtotals: o('subTotals').columnSubtotals ?? true } }) } };
+  return { browser, query: { type, fields: needsData ? fields : [], bindings, sort, levels, limit, parameters, ...(range && { range }), ...(type === 'kpi' && { last: true }), /* it shows its last row, so that one has to come */ ...(type === 'pivotTable' && { totals: { rowSubtotals: o('subTotals').rowSubtotals ?? true, columnSubtotals: o('subTotals').columnSubtotals ?? true } }) } };
 }
 
 // The groupings of a matrix that its totals need, for the levels that are open.

@@ -171,6 +171,7 @@ export function rowsDax(bim, query, { filters, tests, within = [], picked }, ope
   };
   for (const s of query.sort) sortBy(s.field, s.descending);
   for (const i of open) if (!query.sort.some(s => sameField(s.field, query.fields[i]))) sortBy(query.fields[i], false); // ties, and everything when no order was saved
+  if (query.last) for (const o of order) o[1] = !o[1]; // the end of the rows: ask for them from there, answerOf turns them back
   const sorted = columns.splice(0);
   const measures = query.fields.map((f, i) => [f, i]).filter(([f]) => !isGroup(f) && !f.spark);
   for (const [f, i] of measures) columns.push(['p' + i, marked(picked?.get(f.measure) ?? fieldDax(f))]);
@@ -389,8 +390,9 @@ async function answerOf(report, saved, state = {}, timeout) {
     if (!wanted) return { rows: [] };
     const [result, drawn] = await Promise.all([run(wanted.dax).catch(e => { if (/interrupt/i.test(e.message) && groups.length) return piecemeal(wanted); throw e; }),
       sparks(groups).catch(e => { if (e.code === 'BUSY') throw e; return []; })]); // a table without its small lines is still a table
-    const rows = [];
-    for (const r of result.rows.slice(0, query.limit)) {
+    const rows = [], shown = result.rows.slice(0, query.limit);
+    if (query.last) shown.reverse();
+    for (const r of shown) {
       const raw = Object.fromEntries(wanted.keys.map((k, i) => [k, r[i]])), row = {};
       // The same column can sit in two roles; both get its value.
       for (const [i, f] of query.fields.entries()) {
