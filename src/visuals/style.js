@@ -20,6 +20,9 @@ export const resource = (report, url) => typeof url !== 'string' ? undefined : u
   : /^data:image\/svg\+xml(?!;base64)/i.test(url) ? url.replaceAll('#', '%23') // a plain # would end the address
   : /^(https:|data:image\/)/i.test(url) ? url : /^\s*<svg/i.test(url) ? 'data:image/svg+xml;utf8,' + encodeURIComponent(url) : undefined;
 
+// What a visual says when the server did not send all its rows: a gap that says nothing looks like a fact.
+export const cutNote = ({ more, rows }, end = 'first', what = 'rows') => more ? `Showing the ${end} ${rows.length.toLocaleString('en-US')} ${what}.` : '';
+
 // The picture in a cell. An address on the web is loaded only when the model says that the field holds pictures: otherwise a line of data could make every reader's browser call a server of someone else.
 export const pictureIn = (value, marked, report) => typeof value === 'string' && (/^(data:image\/|\s*<svg)/i.test(value) || (marked && /^https:\/\/\S+$/i.test(value))) ? resource(report, value) : undefined;
 // A picture or the small line of a cell: nothing to put in a tooltip or a table of words.

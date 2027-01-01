@@ -2,7 +2,7 @@
 // Table and matrix.
 import { useMemo, useState } from 'react';
 import { line as lineShape } from 'd3-shape';
-import { alpha, font, INK, mix, pick, pictureIn, pt, SOFT, takesTurns } from './style.js';
+import { alpha, cutNote, font, INK, mix, pick, pictureIn, pt, SOFT, takesTurns } from './style.js';
 
 const wrapOf = g => g.wordWrap === false ? 'nowrap' : 'pre-line';
 // One line height for Segoe, in whole pixels as Desktop has it, so that a symbol from another font does not make its row higher.
@@ -89,7 +89,7 @@ export function Table({ v, o, raw, data, ui, report, area, theme }) {
           <Cell value={r['p' + i]} text={r['t' + i]} image={data.fields[i].image} web={data.fields[i].web} grid={grid} bar={bar} all={bar && data.rows.map(x => x['p' + i]).filter(n => typeof n === 'number')} report={report} late={!fixed && y >= 50} icon={own.icon} look={data.fields[i].spark && col('sparklines', i)} own={{ urlIcon: values.urlIcon, webURL: own.webURL }} /></td>;
       })}</tr>)}</tbody>
       {sums && <tfoot><tr>{columns.map(({ i }, n) => <td key={i} style={{ ...words({ bold: true, fontSize: values.fontSize, ...total }, size), overflowWrap: 'break-word', color: total.fontColor ?? theme.text.label?.color, background: total.backColor ?? values.backColorPrimary ?? '#ffffff', ...base(align(i)), borderBottom: 'none', borderTop: `1px solid ${accent}`, textAlign: align(i) }}>{'p' + i in sums ? <Cell value={sums['p' + i]} text={sums['t' + i]} image={data.fields[i].image} grid={grid} report={report} look={data.fields[i].spark && col('sparklines', i)} /> : n ? '' : total.label ?? 'Total'}</td>)}</tr></tfoot>}
-    </table>{data.more && <p>Showing the first {data.rows.length} rows.</p>}</div>);
+    </table>{data.more && <p>{cutNote(data)}</p>}</div>);
 }
 
 const keyOf = (r, list) => JSON.stringify(list.map(i => r['p' + i]));
@@ -158,7 +158,7 @@ export function Matrix({ v, o, raw, data, ui, report, theme }) {
           {onRows && <th scope="row" style={th({ ...side, bold: n.total || n.sum || side.bold }, { borderRight: accent })}>{data.fields[only].label}</th>}
           {wide.flatMap(c => (onRows ? [only] : valueFields).map(i => show(n, c, i)))}
         </tr>)))}</tbody>
-    </table>{data.more && <p>Showing the first {data.rows.length} rows.</p>}</div>);
+    </table>{data.more && <p>{cutNote(data)}</p>}</div>);
 }
 // Column headers of one level: neighbours below the same parents share a header.
 function spans(columns, depth) {

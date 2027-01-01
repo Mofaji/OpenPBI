@@ -6,7 +6,7 @@ import { Card, CardNew, MultiRowCard } from './Cards.jsx';
 import { Cartesian } from './Cartesian.jsx';
 import { Funnel, Gantt, Gauge, Kpi, Pie, Treemap } from './Parts.jsx';
 import { ButtonSlicer, Slicer } from './Slicers.jsx';
-import { alpha, fill, font, pt, SOFT, wordless } from './style.js';
+import { alpha, cutNote, fill, font, pt, SOFT, wordless } from './style.js';
 import { Matrix, Table } from './Tables.jsx';
 import { Tree } from './Tree.jsx';
 
@@ -70,6 +70,7 @@ const QUIET = new Set([...STILL, ...SLICER, 'actionButton', 'image', 'pageNaviga
 
 const DRAWN = new Set(['shape', 'basicShape', 'actionButton', 'pageNavigator', 'bookmarkNavigator', 'textbox', 'aiNarratives', 'image']); // these need no data; any other visual without fields stays empty
 const BARE = new Set(['shape', 'basicShape', 'actionButton', 'pageNavigator', 'bookmarkNavigator']);
+const LISTS = new Set(['tableEx', 'pivotTable', 'slicer', 'listSlicer', 'textSlicer']); // these say at their end that rows are missing, all others below
 
 // In a low chart Desktop makes the letters of the axes, the legend and the labels no larger than 9 points.
 const small = o => Object.fromEntries(Object.entries(o).map(([k, list]) => [k, /^(categoryAxis|valueAxis|legend|labels|totals|categoryLabels)$/.test(k) ? list.map(e => Object.fromEntries(Object.entries(e).map(([n, x]) => [n, /fontSize$/i.test(n) && x > 9 ? 9 : x]))) : list]));
@@ -111,7 +112,7 @@ export function Visual({ v, ui }) {
   const gap = (heading || under) && spacing.customizeSpacing ? (ruled || under ? spacing.spaceAbovePlotArea ?? spacing.spaceBelowSubTitle : spacing.spaceBelowTitle) ?? 0 : 0;
 
   const tip = v.box.visualTooltip, tipPage = tip && tip.type !== 'Default' && tip.section, hasTip = tip !== false && (tipPage || !QUIET.has(v.type) || fields.some(f => f.role === 'Tooltips'));
-  const rows = data?.rows ?? [], mine = ui.cross?.visual === v.id && ui.cross.points;
+  const rows = data?.rows ?? [], note = data ? cutNote(data, v.type === 'kpi' ? 'last' : 'first') : '', below = !!note && !LISTS.has(v.type), mine = ui.cross?.visual === v.id && ui.cross.points;
   const pointOf = i => rows[i] && Object.fromEntries(groupsOf(data.fields).filter(k => 'p' + k in rows[i]).map(k => [k, rows[i]['p' + k]]));
   const at = event => { const mark = event.target.closest?.('[data-i], [data-k]'); return mark && event.currentTarget.contains(mark) ? mark.dataset.k !== undefined ? spots.current.get(mark.dataset.k) ?? null : { i: Number(mark.dataset.i), m: mark.dataset.m, all: 'all' in mark.dataset, legend: 'legend' in mark.dataset } : null; };
   const pointFor = mark => {
@@ -147,7 +148,7 @@ export function Visual({ v, ui }) {
     if (next !== undefined && point) items.push(['Drill down', () => setView({ open: [...others, next], point: { ...view?.point, [now]: point[now] } })]);
     if (next !== undefined) items.push(['Go to the next level', () => setView({ open: [...others, next], point: view?.point })], ['Expand to the next level', () => setView({ open: [...(view?.open ?? groupsOf(fields)), next], point: view?.point })]);
     if (view) items.push(['Back to the first level', () => setView(null)]);
-    if (rows.length && !QUIET.has(v.type)) items.push(['Show as a table', () => ui.table({ title: heading || alt || v.custom?.name || v.type, data })]);
+    if (rows.length && !QUIET.has(v.type)) items.push(['Show as a table', () => ui.table({ title: heading || alt || v.custom?.name || v.type, data, note })]);
     if (!items.length) return;
     event.preventDefault();
     const { left, bottom } = event.currentTarget.getBoundingClientRect();
@@ -167,17 +168,17 @@ export function Visual({ v, ui }) {
   own.spots = spots.current; own.marked = !!marks && !!share.data; own.chosen = mine?.[0];
   own.useLevels = () => {
     const ask = useAsk(report);
-    return asked => { const whole = ask({ ...body, ...(marks && { cross: undefined }), view: asked }), part = marks ? ask({ ...body, highlight: true, view: asked }) : whole; return { error: whole.error ?? part.error, rows: whole.data && part.data && (marks ? join(whole.data, part.data, data.fields).rows : whole.data.rows) }; };
+    return asked => { const whole = ask({ ...body, ...(marks && { cross: undefined }), view: asked }), part = marks ? ask({ ...body, highlight: true, view: asked }) : whole; return { error: whole.error ?? part.error, more: whole.data?.more, rows: whole.data && part.data && (marks ? join(whole.data, part.data, data.fields).rows : whole.data.rows) }; };
   };
   own.isPicked = i => !!mine && own.isOn(i) && mine.some(q => Object.keys(q).length && Object.keys(q).every(k => fields[k].role === 'Category')); // its name on the axis goes bold
   // For a custom visual, which tells itself what is under the pointer.
   own.open = menu;
   own.tell = t => { if (!t || tip === false) return ui.tip(null); if (!tipPage && !t.lines?.length) return; ui.tip({ x: t.x, y: t.y, look: tip || {}, ...(tipPage ? { key: v.id + JSON.stringify(t.points), page: tipPage, from: { ...body, points: t.points.slice(0, 1) } } : { key: v.id + JSON.stringify(t.lines), lines: t.lines }) }); };
   const looks = chart && v.o?.general?.some(g => g.responsive) && area.height < 240 ? small(v.o) : v.o;
-  const inner = { ...area, height: Math.max(10, area.height - (heading ? textHeight(heading, area.width, ts, font(title.fontFamily ?? theme.text.title?.fontFace), title) : 0) - (under ? us * 1.33 + 2 : 0) - (ruled ? above + (divider.width ?? 1) : 0) - gap) };
+  const inner = { ...area, height: Math.max(10, area.height - (heading ? textHeight(heading, area.width, ts, font(title.fontFamily ?? theme.text.title?.fontFace), title) : 0) - (under ? us * 1.33 + 2 : 0) - (ruled ? above + (divider.width ?? 1) : 0) - gap - (below ? 16 : 0)) };
   return (
     <div className={`visual${still ? ' still' : ''}${link && !['actionButton', 'image'].includes(v.type) ? ' link' : ''}`} aria-busy={loading || (v.slicers && !data) || undefined} data-visual={v.id}
-      {...(!['actionButton', 'image', 'deneb'].includes(v.type) && !SLICER.has(v.type) && (alt || chart) && { role: STILL.has(v.type) || chart ? 'img' : 'group', 'aria-label': alt || heading || v.type })} {...(chart && { tabIndex: 0, onKeyDown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) menu(e); } })}
+      {...(!['actionButton', 'image', 'deneb'].includes(v.type) && !SLICER.has(v.type) && (alt || chart) && { role: STILL.has(v.type) || chart ? 'img' : 'group', 'aria-label': (alt || heading || v.type) + (below ? '. ' + note : '') })} {...(chart && { tabIndex: 0, onKeyDown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) menu(e); } })}
       onPointerMove={hasTip ? over : undefined} onPointerLeave={hasTip ? () => ui.tip(null) : undefined} onClick={link && v.type !== 'actionButton' && v.type !== 'image' ? () => ui.follow(link) : click} onContextMenu={data && !SLICER.has(v.type) ? e => menu(e, at(e)) : undefined}
       style={{ ...box, padding: [p.top ?? 0, p.right ?? 0, p.bottom ?? 0, p.left ?? 0].map(n => n + 'px').join(' '), boxShadow: dropShadow ? shadowOf(dropShadow) : undefined,
         background: background && alpha(background.color ?? '#FFFFFF', background.transparency), borderRadius: border?.radius, border: border && `${edge}px solid ${border.color ?? '#E6E6E6'}` }}>
@@ -189,6 +190,7 @@ export function Visual({ v, ui }) {
         {(data || !v.slicers && (DRAWN.has(v.type) || v.custom)) && <Suspense fallback={<span aria-busy="true" />}><Body v={v} o={fill(looks, data)} raw={looks} data={data} theme={theme} area={inner} alt={alt} link={link} ui={own} report={report} raise={raise}
           chosen={ui.selections[v.slicerKey] ?? v.selected} onSelect={choice => ui.slice(v.slicerKey, choice)} /></Suspense>}
       </div>
+      {below && <p className="cut">{note}</p>}
       {view && <button type="button" className="up" onClick={() => setView(null)} aria-label="Back to the first level">↑</button>}
     </div>
   );

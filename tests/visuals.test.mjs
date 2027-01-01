@@ -1,6 +1,9 @@
 // The drawing rules, checked against values read from pictures of Power BI Desktop, and the choices of slicers.
 import assert from 'node:assert/strict';
+import { register } from 'node:module';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { conditions, filtersDax } from '../src/server/query.mjs';
 import { readChoice, subtotals } from '../src/server/definition.mjs';
 import { airOf, apart, dateTicks, forecastOf, isLow, niceRange, placeLabel, sideward, statistic, telling, ticksIn, trendOf, unitOf, upward } from '../src/visuals/axis.js';
@@ -8,6 +11,12 @@ import { ownFiles } from '../src/app/r/[id]/cover.js';
 import { branches, day, dayEnd, dayStart, dayText, period, toggle } from '../src/visuals/choice.js';
 import { display, fill, hues, pick, pictureIn, resource, shorten, takesTurns, wordless, wrap } from '../src/visuals/style.js';
 import { barOf, best, layout, open, remove, resolve, split, start, swap } from '../src/visuals/tree.js';
+
+// The visuals themselves, drawn as text. Without a browser every letter is 6 pixels wide.
+register('./jsx.mjs', import.meta.url);
+globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: t => ({ width: 6 * String(t).length }) }) }) };
+const drawn = Object.assign({}, ...await Promise.all(['Cards', 'Cartesian', 'Slicers', 'Tables', 'Tree'].map(name => import(`../src/visuals/${name}.jsx`)))), look = { dataColors: ['#118DFF', '#12239E'], text: {} };
+const draw = (name, data, { o = {}, v, ui, ...props } = {}) => renderToStaticMarkup(createElement(drawn[name], { v: { id: 'v', o, ...v }, o: fill(o, data), raw: o, data, theme: look, area: { width: 320, height: 300 }, ui: { isOn: () => true, isPicked: () => false, memo: {}, spots: new Map(), tip() {}, menu() {}, ...ui }, ...props }));
 
 test('an axis ends and steps where Desktop ends and steps', () => {
   // [lowest and highest value, length in pixels, upright?, range in Desktop, values shown in Desktop]
@@ -265,4 +274,14 @@ test('the line of a combo chart shares the axis of the columns when their ranges
 test('a tooltip and a table of words leave out pictures and small lines', () => {
   assert.deepEqual(['data:image/svg+xml;utf8,<svg/>', ' <svg/>', [[0, 1]], 'Lamp', 12, null, 'https://example.com/a.png'].map(v => wordless(v)), [true, true, true, false, false, false, false]);
   assert.equal(wordless('https://example.com/a.png', true), true); // a column that the report marks as pictures
+});
+
+test('a visual that did not get all its rows says so', async () => {
+  const { cutNote } = await import('../src/visuals/style.js'), rows = n => Array.from({ length: n }, (_, i) => ({ p0: 'S' + i, t0: 'S' + i, p1: i, t1: String(i) })), fields = [{ role: 'Values', label: 'Shop', type: 'string' }, { role: 'Values', label: 'Sales' }];
+  assert.deepEqual([cutNote?.({ rows: rows(3500), more: true }), cutNote?.({ rows: rows(3500), more: true }, 'last'), cutNote?.({ rows: rows(3500), more: false }), cutNote?.({ rows: [] })], ['Showing the first 3,500 rows.', 'Showing the last 3,500 rows.', '', '']);
+  for (const [name, said, props] of [['Table', 'Showing the first 1,000 rows.'], ['Slicer', 'Showing the first 1,000 values.'], ['Slicer', 'Showing the first 1,000 values.', { o: { data: [{ mode: 'Single' }] } }]]) for (const more of [true, false])
+    assert.equal(draw(name, { fields: name === 'Slicer' ? fields.slice(0, 1) : fields, rows: rows(1000), more }, props).split(said).length - 1, more ? 1 : 0, `${name}, ${more ? 'cut' : 'complete'}`);
+  // A tree asks for every level by itself.
+  const tree = more => draw('Tree', { fields: [{ role: 'Analyze', label: 'Sales' }, { role: 'ExplainBy', label: 'Shop', type: 'string' }], rows: [{ p0: 9, t0: '9' }] }, { v: { tree: { levels: [{ field: 1 }], path: [] } }, ui: { useLevels: () => () => ({ rows: [{ p0: 9, t0: '9', p1: 'A', t1: 'A' }], more }) } });
+  assert.deepEqual([tree(true), tree(false)].map(html => /Showing the first 1 rows/.test(html)), [true, false]);
 });

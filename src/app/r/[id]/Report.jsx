@@ -205,12 +205,13 @@ function Tip({ tip, children }) {
     </div>);
 }
 
-function DataTable({ title, data, close }) {
+function DataTable({ title, data, note, close }) {
   const box = useRef(null), columns = data.fields.map((f, i) => ({ ...f, i })).filter(f => !f.closed && !data.rows.some(r => wordless(r['p' + f.i], f.image)));
   useEffect(() => box.current.showModal(), []);
   return (
     <dialog ref={box} className="data" onClose={close} onClick={e => { if (e.target === box.current) box.current.close(); }}>
       <header><h2>{title}</h2><button type="button" className="quiet" onClick={() => box.current.close()}>Close</button></header>
+      {note && <p>{note}</p>}
       <div><table><thead><tr>{columns.map(c => <th key={c.i} scope="col">{c.label}</th>)}</tr></thead><tbody>{data.rows.map((r, k) => <tr key={k}>{columns.map(c => <td key={c.i} className={typeof r['p' + c.i] === 'number' ? 'number' : undefined}>{r['t' + c.i]}</td>)}</tr>)}</tbody></table></div>
     </dialog>);
 }

@@ -1,7 +1,7 @@
 'use client';
 // The decomposition tree, as Power BI Desktop draws it and as it works there. Its rules are in tree.js.
 import { useLayoutEffect, useRef, useState } from 'react';
-import { display, font, pick, pt, same, shorten } from './style.js';
+import { cutNote, display, font, pick, pt, same, shorten } from './style.js';
 import { barOf, layout, open, remove, resolve, split, start, swap } from './tree.js';
 
 const GREY = '#BDBDBD', SOFT = '#616161';
@@ -19,8 +19,8 @@ export function Tree({ v, o, raw, data, ui, theme, area }) {
   const at = layout({ height: area.height, density: tree.density, percent: bars.dataBarWidthPercent, names: name.fontSize, values: figure.fontSize, subtitles, subtitle: sub.fontSize, responsive: tree.responsiveLayout !== false, most: tree.barsPerLevel });
   const front = theme.foreground ?? '#252423', back = theme.background ?? '#FFFFFF', accent = tree.accentColor ?? theme.dataColors[0], faint = pale(front, back), line = tree.connectorDefaultColor ?? faint, text = names.categoryLabelFontColor ?? front;
 
-  let error;
-  const { levels } = state, { shown, busy } = state.folded ? { shown: [] } : resolve(state, fields, { rowsOf: (field, point) => { const answer = level({ open: [field], ...(Object.keys(point).length && { point }) }); error ??= answer.error; return answer.error ? [] : answer.rows; }, number, relative: analysis.aiMode === 'relative' });
+  let error, cut;
+  const { levels } = state, { shown, busy } = state.folded ? { shown: [] } : resolve(state, fields, { rowsOf: (field, point) => { const answer = level({ open: [field], ...(Object.keys(point).length && { point }) }); error ??= answer.error; if (answer.more) cut = answer; return answer.error ? [] : answer.rows; }, number, relative: analysis.aiMode === 'relative' });
   const used = new Set([...levels.map(l => l.field), ...shown.map(l => l.field)]), free = fields.filter(f => !used.has(f)), said = r => {
     const from = ui.marked ? r.part : r;
     return !from ? '' : numbers.dataLabelDisplayUnits === undefined && numbers.dataLabelPrecision === undefined ? from['t' + value] : display(from['p' + value], { format: from['f' + value] ?? measure.format, units: numbers.dataLabelDisplayUnits ?? 1, precision: numbers.dataLabelPrecision });
@@ -100,7 +100,7 @@ export function Tree({ v, o, raw, data, ui, theme, area }) {
           {nodes.filter(n => n.plus || n.k < 0 && !levels.length && free.length).map(n => <text key={n.key} x={n.x + at.bar + 5} y={n.y + 10} fontSize="20" fill={GREY} {...button(`Split ${n.text} further`, el => choose(el, ways(n.k, n.picked)))}><title>Choose how to split your data</title>+</text>)}
           {arrows.map(a => <g key={a.key} transform={`translate(${a.x},${a.y})`} {...button(a.up ? 'Scroll up' : 'Scroll down', a.press)}><title>{a.up ? 'Scroll up' : 'Scroll down'}</title><rect x="-10" y="-8" width="20" height="16" fill="transparent" /><path d={a.up ? 'M-7,3.500 0,-3.500 7,3.500' : 'M-7,-3.500 0,3.500 7,-3.500'} fill="none" stroke={GREY} strokeWidth="1.800" /></g>)}
         </svg>
-        {error && <p role="alert" style={{ position: 'absolute', left: 25, top: at.head, margin: 0 }}>{error}</p>}
+        {error ? <p role="alert" style={{ position: 'absolute', left: 25, top: at.head, margin: 0 }}>{error}</p> : cut && <p className="cut" style={{ position: 'absolute', left: 25, top: at.head }}>{cutNote(cut)}</p>}
       </div>
     </div>);
 }

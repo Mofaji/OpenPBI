@@ -2,7 +2,7 @@
 // All slicers. A choice is a list of rows [[value, ...]], a range { from, to } or a text { contains }.
 import { useEffect, useRef, useState } from 'react';
 import { above, branches, day, dayEnd, dayStart, dayText, period, toggle } from './choice.js';
-import { contrast, display, font, INK, pick, pt, radius, resource, SOFT, surface, words } from './style.js';
+import { contrast, cutNote, display, font, INK, pick, pt, radius, resource, SOFT, surface, words } from './style.js';
 
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const useItems = data => { const at = data.fields.flatMap((f, i) => f.role === 'Values' && !f.closed ? [i] : []); return data.rows.map(r => { const texts = at.map(i => r['t' + i] || '(Blank)'); return { r, value: at.map(i => r['p' + i]), texts, text: texts.join(' › ') }; }); };
@@ -56,7 +56,7 @@ function Tiles({ count, width, height, children, ...rest }) {
 
 const Lens = () => <svg aria-hidden width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M7 2a5 5 0 1 0 0 10A5 5 0 0 0 7 2ZM10.6 10.6 14 14" /></svg>;
 
-function Choices({ items, list, o, onSelect, name, tiles, width, height, panel, modern, theme, all: complete }) {
+function Choices({ items, list, o, onSelect, name, tiles, width, height, panel, modern, theme, note }) {
   const [find, setFind] = useState(''), [open, setOpen] = useState(() => new Set()), rule = pick(o.selection), single = rule.strictSingleSelect === true || rule.singleSelect !== false, shown = find ? items.filter(i => i.text.toLowerCase().includes(find.toLowerCase())) : items;
   const s = modern ? { padding: 6, ...pick(o.items), ...pick(o.value, 'default') } : pick(o.items), old = theme.classic && !tiles; // the older base themes have larger rows
   const look = on => ({ ...(!tiles && { padding: `${s.padding ?? 4}px 8px ${s.padding ?? 4}px ${old ? 12 : 8}px` }), lineHeight: old ? 'normal' : undefined, fontFamily: font(s.fontFamily), fontSize: pt(s.textSize ?? s.fontSize ?? (old ? 12 : 9)), color: s.fontColor ?? (tiles ? SOFT : old ? theme.foreground : INK), fontWeight: s.bold ? 700 : undefined, background: tiles && on ? s.selectedColor ?? '#333333' : s.background, ...(tiles && s.outlineStyle < 2 && { borderColor: `${s.outlineStyle ? 'var(--outline, #605e5c)' : 'transparent'} transparent transparent` }) }); // outline 0: none, 1: a line on top
@@ -69,28 +69,28 @@ function Choices({ items, list, o, onSelect, name, tiles, width, height, panel, 
   return <>
     {(pick(o.general).selfFilterEnabled === true || panel && items.length > 20) && <label className="search" style={{ color: s.fontColor }}><Lens /><input type="search" placeholder="Search" aria-label="Search the list" value={find} onChange={e => setFind(e.target.value)} /></label>}
     <Box role={single ? 'radiogroup' : 'group'} aria-label={name} {...(tiles ? { count: shown.length, width, height, style: { '--outline': pick(o.general).outlineColor } } : { className: modern ? 'choices modern' : 'choices' })}>
-      {rule.selectAllCheckboxEnabled === true && !single && complete && <label style={{ ...look(false), ...(levels && { marginLeft: 22 }) }}><input type="checkbox" checked={everything} onChange={() => onSelect(everything ? [] : [...new Map(rows.map(r => [JSON.stringify(r[0]), [r[0]]])).values()])} /><span>Select all</span></label>}
+      {rule.selectAllCheckboxEnabled === true && !single && !note && <label style={{ ...look(false), ...(levels && { marginLeft: 22 }) }}><input type="checkbox" checked={everything} onChange={() => onSelect(everything ? [] : [...new Map(rows.map(r => [JSON.stringify(r[0]), [r[0]]])).values()])} /><span>Select all</span></label>}
       {lines.map(({ path, text, more }, i) => { const on = list.some(c => above(c, path)), some = !on && list.some(c => above(path, c)), at = (path.length - 1) * (s.steppedLayoutIndentation ?? 12); return (
         <label key={levels ? JSON.stringify(path) : i} style={{ ...look(on), ...(tiles && on && { color: '#fff' }), ...(levels && { marginLeft: at + (more ? 0 : 22) }) }} className={on ? 'on' : undefined}>
           <input type={single ? 'radio' : 'checkbox'} name={single ? name : undefined} checked={on} data-some={some || undefined} onChange={() => onSelect(rule.strictSingleSelect ? [path] : toggle(list, path, rows, single))} onClick={() => { if (single && on && !rule.strictSingleSelect) onSelect([]); }} /><span>{text}</span>
           {/* After the box, because a click on the text of a label goes to the first control in it. */}
           {more && <button type="button" className="bare branch" aria-expanded={isOpen(path)} aria-label={`${isOpen(path) ? 'Close' : 'Open'} ${text}`} onClick={e => { e.preventDefault(); flip(path); }}><svg aria-hidden width="7" height="12" viewBox="0 0 7 12" fill="none" stroke="currentColor" strokeWidth="1.1"><path d="m1 1 5 5-5 5" /></svg></button>}</label>); })}
-    </Box></>;
+    </Box>{note && <p className="cut">{note}</p>}</>;
 }
 
 export function Slicer({ v, o, data, chosen, onSelect, alt, raise, area, theme }) {
   const modern = v.type === 'listSlicer', mode = v.type === 'textSlicer' ? 'Text' : modern ? (pick(o.data).dropdownMode ? 'Dropdown' : 'Basic') : pick(o.data).mode ?? 'Basic', items = useItems(data), list = Array.isArray(chosen) ? chosen : [];
-  const field = data.fields.find(f => f.role === 'Values'), name = alt || field?.label || 'Slicer', date = field?.type === 'dateTime', more = { modern, theme, all: !data.more };
+  const field = data.fields.find(f => f.role === 'Values'), name = alt || field?.label || 'Slicer', date = field?.type === 'dateTime', more = { modern, theme, note: cutNote(data, 'first', 'values') };
   const body = mode === 'Dropdown' ? <Dropdown {...{ o, items, list, onSelect, name, raise, label: field?.label, ...more }} />
     : mode === 'Text' ? <Find {...{ chosen, onSelect, name, o, label: field?.label }} />
       : mode === 'Relative' ? <Relative {...{ o, chosen, onSelect, name }} />
         : v.range && items.length ? <Range {...{ mode, o, items, chosen, onSelect, name, date, format: field?.format }} />
-          : mode === 'Single' && items.length ? <Single {...{ o, items, chosen, onSelect, name, date }} />
+          : mode === 'Single' && items.length ? <Single {...{ o, items, chosen, onSelect, name, date, ...more }} />
             : <div className="scroll" style={{ flex: 1, minHeight: 0, position: 'relative' }}><Choices {...{ items, list, o, onSelect, name: name + v.id, tiles: pick(o.general).orientation === 1 || mode === 'Tile', width: area.width, height: area.height, ...more }} /></div>;
   return <div className="fill slicer" role="group" aria-label={name}><Header {...{ o, data, theme }} />{body}</div>;
 }
 
-function Dropdown({ o, items, list, onSelect, name, raise, label, modern, theme, all }) {
+function Dropdown({ o, items, list, onSelect, name, raise, label, modern, theme, note }) {
   // A theme carries the looks of the newer slicer's box in the same group; the older slicer does not use them.
   const [open, setOpen] = useState(false), root = useRef(null), s = modern ? { ...pick(o.items), ...pick(o.value, 'default') } : pick(o.items), d = modern ? { borderColor: '#8A8886', accentBarShow: true, accentBarColor: SOFT, borderRadius: 4, ...pick(o.selectionBox) } : {}, single = pick(o.selection).strictSingleSelect === true || pick(o.selection).singleSelect !== false;
   const [up, setUp] = useState(false); // the list opens upwards when the page ends just below
@@ -111,7 +111,7 @@ function Dropdown({ o, items, list, onSelect, name, raise, label, modern, theme,
     <div className="dropdown" ref={root}>
       <button type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={`${name}: ${text}`} onClick={() => flip(!open)} style={{ fontFamily: font(s.fontFamily), fontSize: size, lineHeight: 'normal', color: s.fontColor ?? (modern ? INK : SOFT), background: s.background ?? '#ffffff', border: `1px solid ${d.borderColor ?? '#EAEAEA'}`, ...(d.accentBarShow === true && { borderBottomColor: d.accentBarColor }), borderRadius: d.borderRadius ?? 0 }}>
         <span>{text}</span>{modern ? <svg aria-hidden width="10" height="6" viewBox="0 0 10 6" fill="none" stroke={s.fontColor ?? INK}><path d="m.8.8 4.200 4.200L9.200.8" /></svg> : <svg aria-hidden width="14" height="8" viewBox="0 0 14 8" fill="none" stroke={s.fontColor ?? SOFT}><path d="m.5.75 6.5 6.5 6.5-6.5" /></svg>}</button>
-      {open && <div className={up ? 'panel upward' : 'panel'} style={{ background: s.background ?? '#ffffff', borderColor: d.borderColor ?? '#C8C6C4' }}><Choices {...{ items, list, o, name: name + 'list', panel: true, modern, theme, all, onSelect: c => { onSelect(c); if (single) flip(false); } }} /></div>}
+      {open && <div className={up ? 'panel upward' : 'panel'} style={{ background: s.background ?? '#ffffff', borderColor: d.borderColor ?? '#C8C6C4' }}><Choices {...{ items, list, o, name: name + 'list', panel: true, modern, theme, note, onSelect: c => { onSelect(c); if (single) flip(false); } }} /></div>}
     </div>);
 }
 
@@ -151,7 +151,7 @@ function Range({ mode, o, items, chosen, onSelect, name, date, format }) {
 }
 
 // One value out of a list, with a slider: the slicer of a numeric parameter.
-function Single({ o, items, chosen, onSelect, name, date }) {
+function Single({ o, items, chosen, onSelect, name, date, note }) {
   const list = items.map(i => i.value[0]).filter(x => x !== null).sort((a, b) => a < b ? -1 : 1), saved = Array.isArray(chosen) && chosen[0] ? Math.max(0, list.findIndex(x => x >= chosen[0][0])) : 0, [at, setAt] = useState(saved), s = pick(o.slider), last = list.length - 1;
   useEffect(() => setAt(saved), [saved]);
   const near = n => list.reduce((best, x, i) => Math.abs((date ? day(x) : x) - n) < Math.abs((date ? day(list[best]) : list[best]) - n) ? i : best, 0), send = i => { setAt(i); onSelect([[list[i]]]); };
@@ -160,6 +160,7 @@ function Single({ o, items, chosen, onSelect, name, date }) {
       <div className="boxes"><Box value={date ? day(list[at]) : list[at]} date={date} format={undefined} label={name} look={pick(o.numericInputStyle)} onPick={n => send(near(n))} /></div>
       {s.show !== false && <div className="track" style={{ '--color': s.color ?? INK, '--rest': s.secondaryLineColor ?? '#C8C6C4', '--from': '0%', '--to': (last ? at / last * 100 : 0) + '%' }}><i />
         <input type="range" min="0" max={last} step="1" aria-label={name} aria-valuetext={String(date ? dayText(day(list[at])) : list[at])} value={at} onChange={e => setAt(Number(e.target.value))} onPointerUp={() => send(at)} onKeyUp={() => send(at)} /></div>}
+      {note && <p className="cut">{note}</p>}
     </div>);
 }
 
