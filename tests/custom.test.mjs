@@ -42,6 +42,11 @@ test('a matrix gets its levels with their subtotals', () => {
   assert.deepEqual(north.children[1].identity, { point: { 0: 'N', 1: 'B' } });
 });
 
+test('a visual that asks for one value gets it', () => {
+  const one = (type, value) => dataViewOf({ fields: [{ role: 'html', label: 'Text', ...(type && { type }) }], rows: value === undefined ? [] : [{ p0: value, t0: String(value) }] }, { capabilities: { dataViewMappings: [{ conditions: [{ html: { max: 1 } }], single: { role: 'html' } }] } }).view.single;
+  assert.deepEqual([one(null, '<b>7</b>'), one(null, 7), one(null, null), one(null, undefined)], [{ value: '<b>7</b>' }, { value: 7 }, { value: null }, { value: null }]);
+});
+
 test('settings: only those the visual declares, colours as Power BI writes them, never its saved filter', () => {
   const capabilities = { ...table, objects: { look: { properties: { color: { type: { fill: { solid: { color: true } } } }, size: { type: { numeric: true } } } }, general: { properties: { filter: { type: { filter: true } } } } } };
   const { objects } = dataViewOf({ fields: [], rows: [] }, { capabilities, o: { look: [{ color: '#FF0000', size: 3, other: 1 }], general: [{ filter: { table: 'Secret' } }], more: [{ x: 1 }] } }).view.metadata;

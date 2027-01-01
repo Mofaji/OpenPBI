@@ -66,6 +66,7 @@ export function dataViewOf({ fields = [], rows = [], levels = [], decimals = [] 
     view.matrix = { rows: { levels: down.map(i => ({ sources: [source(i)] })), root: { children: branch(rows, [], 0) } }, columns: { levels: [{ sources: values.map(source) }], root: { children: values.map((_, k) => ({ level: 0, ...(k && { levelSourceIndex: k }) })) } }, valueSources: values.map(source) };
     return { view };
   }
+  if (mapping.single) view.single = { value: value(rows[0], inRole(mapping.single.role)[0]) };
   if (!mapping.categorical) return { view };
 
   const { categories, values: wanted } = mapping.categorical, across = roles(categories).flatMap(inRole).filter(isGroup), by = wanted?.group ? inRole(wanted.group.by).filter(isGroup)[0] : undefined, measures = [...new Set(roles(wanted?.group ?? wanted).flatMap(inRole).filter(i => !isGroup(i)))];
