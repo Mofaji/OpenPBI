@@ -71,7 +71,7 @@ file = lambda role="Own rows", table="'Sales person'", text=OWN: {"roles/a.tmdl"
 
 assert not refused([], [], {}), "no measures and no roles"
 assert not refused(["Total sales"], [], sales), "measures without roles"
-assert checked(["Total sales", "Fenced"], [], long) == {"Total sales": "VAR a = 1\n\nRETURN a + 1", "Fenced": "2"}, "the DAX of the text files, which may be newer"
+assert checked(["Total sales", "Fenced"], [], long)[0] == {"Total sales": "VAR a = 1\n\nRETURN a + 1", "Fenced": "2"}, "the DAX of the text files, which may be newer"
 assert not refused([], one, file()), "same role"
 assert not refused([], one, file(text="\n\t\t\t[Email]\n\t\t\t\t= USERPRINCIPALNAME()")), "same filter over several lines"
 assert refused(["Old"], [], sales), "other measures"
@@ -97,6 +97,8 @@ mine = {"functions.tmdl": "/// Whose row it is.\nfunction Mine = (x) => x = USER
 calls = [("Own rows", "Sales person", "Mine([Email])")]
 assert not refused([], calls, mine, (), [("Mine", "(x) => x = USERPRINCIPALNAME()")]), "the same function"
 assert refused([], calls, mine, (), [("Mine", "(x) => TRUE()")]), "a function that a role may call"
+newer = {"functions.tmdl": "/// Adds.\nfunction 'One more' =\n\t\t(x) =>\n\n\t\t\tx + 1\n\tlineageTag: 1a2b\n\n\tannotation Of = mine\n\nfunction Shop.Two = ```\n\t\t() => 2\n\t\t```\n"}
+assert checked([], [], newer, (), [("One more", "(x) => x"), ("Gone", "() => 3")])[1] == {"One more": "(x) =>\n\n\tx + 1", "Shop.Two": "() => 2"}, "the functions too, when the model has no roles"
 
 # active, cross filter, security filter
 links = lambda text, *saved: ([], [], {"relationships.tmdl": text}, saved)

@@ -136,8 +136,8 @@ OLD_DATA = "The saved data is older than the model. Open the project in Desktop,
 
 
 def check_saved_data(model, folder):
-    """The saved data also holds the measures, the roles and the relationships. Returns the DAX of the text files, { name: DAX }: someone may have
-    changed it since, for example with an editor or an agent, and Desktop shows that as well."""
+    """The saved data also holds the measures, the roles and the relationships. Returns the DAX of the measures and of the functions in the text files,
+    { name: DAX }: someone may have changed it since, for example with an editor or an agent, and Desktop shows that as well."""
     if (folder / "model.bim").exists():
         raise Refused("The model of this project is a model.bim file. Save the project in Desktop with the TMDL format, and upload it again.")
     unfenced = lambda text: text.strip().removeprefix("```").removesuffix("```").strip()
@@ -153,7 +153,7 @@ def check_saved_data(model, folder):
     # Where the text files say something else, people could see too much. Only white space and comments do not count, outside of a text or a name.
     squeeze = lambda text: re.sub(r"""("(?:[^"]|"")*"?|'(?:[^']|'')*'?|\[(?:[^\]]|\]\])*\]?)|//.*|--.*|/\*[\s\S]*?(?:\*/|\Z)|\s""", lambda m: re.sub(r"\s*\n\s*", "\n", m[1] or ""), unfenced(text))
     name, plain = r"('(?:[^']|'')+'|[^\s=]+)", lambda name: name[1:-1].replace("''", "'") if name.startswith("'") else name
-    roles, filters, links, functions = {}, set(), [], set()
+    roles, filters, links, functions = {}, set(), [], {}
     # They may stand in any file, and Power BI reads their words in any case.
     for f in (folder / "definition").rglob("*.tmdl"):
         for part in re.split(r"^(?=\S|\t[^\t\s])", f.read_text(encoding="utf-8-sig"), flags=re.M):
@@ -165,7 +165,7 @@ def check_saved_data(model, folder):
                 elif kind == "relationship":
                     links.append(settings)
                 elif kind == "function":
-                    functions.add((plain(m[2]), squeeze(m[3] or "")))
+                    functions[plain(m[2])] = unfenced(re.sub(r"^\t\t", "", m[3] or "", flags=re.M))
             elif m := re.match(r"\t(\w+)[ \t]*:(.*)", part):
                 settings[m[1].lower()] = m[2].strip()
             elif kind == "role" and re.match(r"\ttablePermission[ \t]", part, re.I):
@@ -183,10 +183,10 @@ def check_saved_data(model, folder):
              f"select f.Name, coalesce(nullif(a.ExplicitName, ''), a.InferredName), t.Name, coalesce(nullif(b.ExplicitName, ''), b.InferredName), {', '.join('r.' + k for k in LINK)} from Relationship r "
              "join [Table] f on f.ID = r.FromTableID and (f.SystemFlags & 1) = 0 join [Table] t on t.ID = r.ToTableID and (t.SystemFlags & 1) = 0 join [Column] a on a.ID = r.FromColumnID join [Column] b on b.ID = r.ToColumnID"))})]
     if roles:  # files from before user-defined functions have no such table
-        same.append((functions, {(n, squeeze(e)) for n, e in rows("select Name, Expression from [Function]")} if rows("select name from sqlite_master where name = 'Function'") else set()))
+        same.append(({(n, squeeze(e)) for n, e in functions.items()}, {(n, squeeze(e)) for n, e in rows("select Name, Expression from [Function]")} if rows("select name from sqlite_master where name = 'Function'") else set()))
     if any(written != saved for written, saved in same):
         raise Refused(OLD_DATA)
-    return measures
+    return measures, functions
 
 
 def whole_times(df):
@@ -197,7 +197,7 @@ def whole_times(df):
     return df
 
 
-def build(model, out, log, dax={}):
+def build(model, out, log, dax={}, functions=None):
     # pbixray's public tables leave out format strings and sort-by columns, so read its metadata
     # database directly. Private API: pbixray is pinned, and the tests fail if it moves.
     meta = model._metadata._meta._db.query
@@ -346,10 +346,10 @@ def build(model, out, log, dax={}):
 
     culture = rows("select Culture from Model")[0]["Culture"]
     bim = {"model": {"culture": culture, "tables": tmsl, "relationships": relationships, "roles": roles}}
-    # Files from before user-defined functions have no such table.
-    functions = rows("select Name, Expression from [Function]") if rows("select name from sqlite_master where name = 'Function'") else []
+    if functions is None:  # files from before user-defined functions have no such table
+        functions = {f["Name"]: f["Expression"] for f in (rows("select Name, Expression from [Function]") if rows("select name from sqlite_master where name = 'Function'") else [])}
     if functions:
-        bim["model"]["functions"] = [{"name": f["Name"], "expression": f["Expression"]} for f in functions]
+        bim["model"]["functions"] = [{"name": name, "expression": expression} for name, expression in functions.items()]
     for name, value in (("model.json", bim), ("sources.json", sources)):
         text = json.dumps(value, ensure_ascii=False, indent=1)
         if len(text) > MAX_MODEL:  # the website reads these files itself
@@ -374,7 +374,7 @@ def extract(pbix, target):
         else:
             data = unpack_report(pbix, tmp)
         with open_data(data) as model:
-            build(model, tmp, log, check_saved_data(model, project) if project else {})
+            build(model, tmp, log, *(check_saved_data(model, project) if project else ()))
         (tmp / "DataModel").unlink(missing_ok=True)
         log["seconds"] = round(time.time() - started, 2)
         (tmp / "extract-log.json").write_text(json.dumps(log, ensure_ascii=False, indent=1), encoding="utf-8")
