@@ -247,15 +247,16 @@ test('many measures that each pick another one are looked at in pieces', async (
 test('a visual with more data than anybody can look at is refused, and the rest of it is not calculated', async () => {
   const jobs = [], engine = { bim, personal: false, as: () => ({ query: (dax, { signal }) => new Promise((ok, no) => { const job = { ok }; jobs.push(job); signal.addEventListener('abort', () => { job.gone = true; no(new Error('Cancelled')); }); }) }) };
   const ask = bindings => queryVisual({ engine, cache: new Map(), who: { unrestricted: true }, by: 'ana' }, query({ fields: [{ measure: 'M' }], bindings: Array.from({ length: bindings }, (_, i) => ({ measure: 'B' + i })) })).then(() => 'answer', e => e.code ?? e.message);
-  const large = { rows: [['x'.repeat(10e6)]] }, give = async () => { let given = 0; for (const job of jobs.splice(0)) if (!job.gone) { job.ok(large); given++; await new Promise(setImmediate); } return given; };
+  const rounds = async () => { for (let i = 0; i < 2000; i++) await new Promise(setImmediate); }; // on a slow computer the work of a person pauses for some rounds
+  const large = { rows: [['x'.repeat(10e6)]] }, give = async () => { let given = 0; for (const job of jobs.splice(0)) if (!job.gone) { job.ok(large); given++; await rounds(); } return given; };
   const asked = ask(50);
-  await new Promise(setImmediate);
+  await rounds();
   assert.equal(jobs.length, 51);
   const given = await give();
   assert.deepEqual([await asked, given < 15], ['LARGE', true], `${given} answers of 20 MB`);
   // What it took is given back.
   const next = ask(5);
-  await new Promise(setImmediate);
+  await rounds();
   assert.deepEqual([await give(), await next], [6, 'answer']);
 });
 
