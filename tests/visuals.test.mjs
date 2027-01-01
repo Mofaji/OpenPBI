@@ -15,7 +15,7 @@ import { barOf, best, layout, open, remove, resolve, split, start, swap } from '
 // The visuals themselves, drawn as text. Without a browser every letter is 6 pixels wide.
 register('./jsx.mjs', import.meta.url);
 globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: t => ({ width: 6 * String(t).length }) }) }) };
-const drawn = Object.assign({}, ...await Promise.all(['Cards', 'Cartesian', 'Slicers', 'Tables', 'Tree'].map(name => import(`../src/visuals/${name}.jsx`)))), look = { dataColors: ['#118DFF', '#12239E'], text: {} };
+const drawn = Object.assign({}, ...await Promise.all(['Cards', 'Cartesian', 'Parts', 'Slicers', 'Tables', 'Tree'].map(name => import(`../src/visuals/${name}.jsx`)))), look = { dataColors: ['#118DFF', '#12239E'], text: {} };
 const draw = (name, data, { o = {}, v, ui, ...props } = {}) => renderToStaticMarkup(createElement(drawn[name], { v: { id: 'v', o, ...v }, o: fill(o, data), raw: o, data, theme: look, area: { width: 320, height: 300 }, ui: { isOn: () => true, isPicked: () => false, memo: {}, spots: new Map(), tip() {}, menu() {}, ...ui }, ...props }));
 
 test('an axis ends and steps where Desktop ends and steps', () => {
@@ -163,6 +163,39 @@ test('numbers and names as labels', () => {
   assert.equal(wrap('word '.repeat(20_000), 100, 10, 'x')[2], 'word word…');
   assert.ok(Date.now() - start < 1000, 'a very long text');
   delete globalThis.document;
+});
+
+// Measured in Desktop, and the same in the source of Microsoft's formatting package for custom visuals.
+test('cards have the units of Desktop', () => {
+  const say = (name, role, value, format) => /<div style="[^"]*font-size[^"]*">([^<]*)</.exec(draw(name, { fields: [{ role, label: 'X', format }], rows: [{ p0: value, t0: 'text' }] }, { o: { label: [{ show: false }], categoryLabels: [{ show: false }] } }))[1];
+  const both = [[999, '#,0', '999'], [10000, '#,0', '10K'], [12345, '#,0', '12K'], [99999, '#,0', '100K'], [123456, '#,0', '123K'], [999999, '#,0', '1M'], [1234567, '#,0', '1M'], [123456789, '#,0', '123M'], [1234567890, '#,0', '1bn'], [1234567890123, '#,0', '1T'],
+    [12345.67, '0.0', '12.3K'], [4321.56, '#,0.00', '4.32K'], [1234567.89, '#,0.00', '1.23M'], [4321.56, undefined, '4.32K'], [4321.56, '$#,0.00', '$4.32K'], [0.377, '0.0%', '37.7%']];
+  for (const [value, format, text] of [...both, [1000, '#,0', '1K'], [1499, '#,0', '1K'], [4321, '#,0', '4K'], [9999, '#,0', '10K'], [4321.56, '0.0', '4.3K'], [-4321, '#,0', '-4K']]) assert.equal(say('CardNew', 'Data', value, format), text, `new card: ${value} as ${format}`);
+  // The older card writes a number below 10,000 in full when its format has less than two decimals.
+  for (const [value, format, text] of [...both, [1000, '#,0', '1,000'], [4321, '#,0', '4,321'], [9999, '#,0', '9,999'], [4321.56, '0.0', '4321.6'], [-4321, '#,0', '-4,321']]) assert.equal(say('Card', 'Values', value, format), text, `card: ${value} as ${format}`);
+});
+
+test('a KPI writes its value and its goal in full, unless the report chose a unit', () => {
+  const fields = [{ role: 'Indicator', label: 'Sales', format: '#,0' }, { role: 'TrendLine', label: 'Month', type: 'int64' }, { role: 'Goal', label: 'Plan', format: '#,0' }], rows = [{ p0: 1, p1: 1, p2: 1 }, { p0: 1234567, p1: 2, p2: 1000000 }];
+  const say = indicator => draw('Kpi', { fields, rows }, { o: indicator && { indicator: [indicator] } }).replace(/<[^>]*>/g, '|');
+  for (const o of [undefined, { indicatorDisplayUnits: 0 }]) { assert.match(say(o), /\|1,234,567\|/); assert.match(say(o), /Goal: 1,000,000 \(\+23\.46%\)/); }
+  assert.match(say({ indicatorDisplayUnits: 1000 }), /\|1,234\.57K\|.*Goal: 1,000K /);
+});
+
+test('gauge, pie, donut and treemap have the units of Desktop', () => {
+  const words = html => [...html.matchAll(/<(?:text|tspan)[^>]*>([^<]+)</g)].map(m => m[1]);
+  const gauge = (value, format) => words(draw('Gauge', { fields: [{ role: 'Y', label: 'X', format }], rows: [{ p0: value, t0: 'text' }] }));
+  assert.deepEqual(gauge(4321, '#,0'), ['0', '8,642', '4,321'], 'in full below 10,000');
+  assert.deepEqual(gauge(123456, '#,0'), ['0K', '247K', '123K']);
+  const fields = format => [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Y', label: 'X', format }], rows = value => ['Jan', 'Feb', 'Mar', 'Apr'].map(month => ({ p0: month, t0: month, p1: value, t1: 'text' }));
+  const pie = (value, format, more = {}) => words(draw('Pie', { fields: fields(format), rows: rows(value), ...more }, { v: { type: 'donutChart' }, o: { legend: [{ show: false }], labels: [{ labelStyle: 'Data value' }], centerValue: [{ show: !!more.levels }] }, area: { width: 400, height: 300 } }));
+  assert.deepEqual(pie(4321, '#,0'), Array(4).fill('4K'));
+  assert.deepEqual(pie(123456, '#,0'), Array(4).fill('123K'));
+  assert.deepEqual(pie(4321.56), Array(4).fill('4.32K'));
+  // The value inside a donut is the one of the whole, which for an average or a rate is not the sum of the slices.
+  assert.equal(pie(4321, '#,0', { levels: [{ open: [], rows: [{ p1: 5000, t1: '5,000' }] }] }).at(-1), '5K');
+  const tree = words(draw('Treemap', { fields: fields('#,0').map((f, i) => ({ ...f, role: ['Group', 'Values'][i] })), rows: rows(4321) }, { o: { legend: [{ show: false }], labels: [{ show: true }] } }));
+  assert.equal(tree.filter(t => t === '4K').length, 4, tree.join());
 });
 
 // Desktop can write 'Auto' for the number of decimal places.

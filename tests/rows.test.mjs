@@ -13,7 +13,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-rows-')), put = (file
 const column = (name, dataType, more) => ({ name, dataType, sourceColumn: name, ...more }), measure = (name, expression) => ({ name, expression, formatString: '#,0' });
 const model = { culture: 'en-US', roles: [], relationships: [], tables: [
   { name: 'Day', columns: [column('Day', 'dateTime'), column('Steps', 'int64')], measures: [measure('Steps of the day', 'SUM(Day[Steps])')] },
-  { name: 'Shop', columns: [column('Shop', 'string'), column('Size', 'string', { sortByColumn: 'Order' }), column('Order', 'int64'), column('Sales', 'int64')], measures: [measure('Sold', 'SUM(Shop[Sales])'), { ...measure('Sold, but not in medium shops', 'CALCULATE([Sold], KEEPFILTERS(Shop[Size] <> "Medium"))'), formatStringDefinition: { expression: '"#,0 \\p\\i\\e\\c\\e\\s"' } }, measure('Colour', 'IF([Sold] > 4000000, "#00FF00", "#FF0000")')] },
+  { name: 'Shop', columns: [column('Shop', 'string'), column('Size', 'string', { sortByColumn: 'Order' }), column('Order', 'int64'), column('Sales', 'int64')], measures: [measure('Sold', 'SUM(Shop[Sales])'), measure('Sold on average', 'AVERAGE(Shop[Sales])'), { ...measure('Sold, but not in medium shops', 'CALCULATE([Sold], KEEPFILTERS(Shop[Size] <> "Medium"))'), formatStringDefinition: { expression: '"#,0 \\p\\i\\e\\c\\e\\s"' } }, measure('Colour', 'IF([Sold] > 4000000, "#00FF00", "#FF0000")')] },
   { name: 'Grid', columns: [column('Product', 'string'), column('Month', 'int64'), column('Units', 'int64')], measures: [measure('Units sold', 'SUM(Grid[Units])')] },
   { name: 'Visit', columns: [column('Door', 'string'), column('Day', 'dateTime'), column('People', 'int64')], measures: [measure('Visits', 'SUM(Visit[People])')] },
   { name: 'Team', columns: [column('Person', 'string'), column('Month', 'string', { sortByColumn: 'No' }), column('No', 'int64'), column('Kind', 'string'), column('Earned', 'int64')], measures: [measure('Earnings', 'SUM(Team[Earned])')] },
@@ -45,6 +45,8 @@ visual('lines', 'tableEx', { Values: [C('Grid', 'Product'), line(C('Grid', 'Mont
 visual('long lines', 'tableEx', { Values: [C('Visit', 'Door'), M('Visits'), line(C('Visit', 'Day'), 'Visits')] }, [M('Visits'), 'Descending']);
 visual('matrix', 'pivotTable', { Columns: [C('Grid', 'Month')], Rows: [C('Grid', 'Product')], Values: [M('Units sold')] });
 visual('matrix by value', 'pivotTable', { Rows: [C('Grid', 'Product')], Columns: [C('Grid', 'Month')], Values: [M('Units sold')] }, [M('Units sold'), 'Descending']);
+visual('donut', 'donutChart', { Category: [C('Shop', 'Size')], Y: [M('Sold on average')] }, undefined, { centerValue: [{ properties: { show: { expr: { Literal: { Value: 'true' } } } } }] });
+visual('donut without a value inside', 'donutChart', { Category: [C('Shop', 'Size')], Y: [M('Sold on average')] });
 
 const team = { Rows: [C('Team', 'Person')], Category: [C('Team', 'Month')], Y: [M('Earnings')] };
 visual('small multiples', 'columnChart', team, [M('Earnings'), 'Descending']);
@@ -94,6 +96,13 @@ test('a matrix gets whole rows first, and every level says whether it is complet
   const cut = await queryVisual(report, { ...server.p.matrix, limit: 500 }), byValue = await ask('matrix by value');
   assert.deepEqual([{ open: 'all', ...cut }, ...cut.levels].map(l => [l.open, l.rows.length, !!l.more]), [['all', 500, true], [[1], 500, true], [[0], 12, false], [[], 1, false]]);
   assert.deepEqual([byValue.rows.length, byValue.more, byValue.scattered, byValue.rows[0].p2], [10_000, true, true, 97], 'by value: the largest cells, wherever they are');
+});
+
+test('the value inside a donut is the one of the whole, not the sum of its slices', async () => {
+  const { rows, levels } = await ask('donut'), [whole] = levels[0].rows;
+  assert.equal(rows.length, 3);
+  assert.ok(whole.p1 > Math.min(...rows.map(r => r.p1)) && whole.p1 < Math.max(...rows.map(r => r.p1)), `${whole.p1} lies between ${rows.map(r => r.p1)}`);
+  assert.equal((await ask('donut without a value inside')).levels, undefined);
 });
 
 test('a small line in a cell is complete, or it says that it is not there', async () => {

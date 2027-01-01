@@ -30,8 +30,10 @@ export function Pie({ v, o, raw, data, theme, area, ui }) {
   const share = 2 + 1 / (1 + Math.exp(5 - 5 * room.height / room.width)), turn = (pick(o.slices).startAngle ?? 0) * Math.PI / 180, r = Math.max(4, Math.min(room.width, room.height) / share * 0.8), taken = [];
   const inner = v.type === 'donutChart' ? r * (pick(o.slices).innerRadiusRatio ?? 60) / 100 : 0;
   const arc = arcShape().innerRadius(inner).outerRadius(r), point = pick(o.dataPoint), centre = pick(o.centerValue ?? []);
+  // The value in the middle is the one of the whole, which for an average is not the sum of the slices. Only the chosen slices are added up.
+  const on = shown.filter(s => ui.isOn(s.i)), whole = measures.length === 1 && on.length === shown.length && data.levels?.[0]?.rows[0], middle = whole ? (whole.part === undefined ? whole : whole.part)?.['p' + measures[0]] ?? null : on.reduce((sum, s) => sum + (s.lit === undefined ? s.value : s.lit ?? 0), 0);
   const text = slice => {
-    const s = { ...slice, value: slice.lit ?? slice.value }, value = display(s.value, { format: data.fields[s.m]?.format, units: l.labelDisplayUnits ?? 0, precision: l.labelPrecision, reference: Math.max(...shown.map(x => x.value)), late: true }), off = !ui.isOn(slice.i), share = off ? '0%' : display(s.value / total, { format: '0%', precision: l.percentageLabelPrecision ?? 2 }).replace(/(\.\d*?)0+%$/, '$1%').replace('.%', '%');
+    const s = { ...slice, value: slice.lit ?? slice.value }, value = display(s.value, { format: data.fields[s.m]?.format, units: l.labelDisplayUnits ?? 0, precision: l.labelPrecision, reference: Math.max(...shown.map(x => x.value)) }), off = !ui.isOn(slice.i), share = off ? '0%' : display(s.value / total, { format: '0%', precision: l.percentageLabelPrecision ?? 2 }).replace(/(\.\d*?)0+%$/, '$1%').replace('.%', '%');
     const style = (l.labelStyle ?? 'Data value, percent of total').toLowerCase();
     const parts = (style === 'both' ? [s.name, !off && value] : [style.includes('category') && s.name, style.includes('data') && !off && value, style.includes('percent') && (style.includes('data') ? `(${share})` : share)]).filter(Boolean);
     return { one: [parts.join(' ')], two: [parts.slice(0, -1).join(' '), parts.at(-1) ?? ''], several: parts.length > 1 };
@@ -65,7 +67,7 @@ export function Pie({ v, o, raw, data, theme, area, ui }) {
               : a.endAngle - a.startAngle > 0.25 && <Text {...words(l, { color: l.color ?? contrast(s.color) })} x={arc.centroid(a)[0]} y={arc.centroid(a)[1]} anchor="middle" text={text(s).one[0]} />)}
           </g>;
         })}
-        {inner > 0 && centre.show === true && <Text x={0} y={0} anchor="middle" size={pt(centre.fontSize ?? 24)} family={font(centre.fontFamily)} color={centre.color ?? theme.foreground ?? INK} text={display(shown.filter(s => ui.isOn(s.i)).reduce((sum, s) => sum + (s.lit === undefined ? s.value : s.lit ?? 0), 0), { format: data.fields[measures[0]]?.format, units: centre.labelDisplayUnits ?? 0, late: true })} />}
+        {inner > 0 && centre.show === true && <Text x={0} y={0} anchor="middle" size={pt(centre.fontSize ?? 24)} family={font(centre.fontFamily)} color={centre.color ?? theme.foreground ?? INK} text={display(middle, { format: data.fields[measures[0]]?.format, units: centre.labelDisplayUnits ?? 0 })} />}
       </g></svg></Legend>);
 }
 
@@ -84,7 +86,7 @@ export function Funnel({ o, raw, data, theme, area, ui }) {
       {ends > 0 && parts.length > 0 && <>{edge(ends - 12, now(parts[0]) / most, true)}{edge(area.height - ends + 12, now(parts.at(-1)) / most, false)}</>}
       {parts.map((p, k) => {
         const whole = Math.max(1, width * (p.value ?? 0) / most), w = Math.max(1, width * now(p) / most), y = ends + k * step + step * 0.05, h = step * 0.9, color = pick(raw.dataPoint, undefined, { col: p.m, row: p.r, data }).fill ?? theme.dataColors[0];
-        const own = pick(raw.labels, undefined, { row: p.r, data }), style = own.funnelLabelStyle ?? 'Data', value = p.lit === undefined && (p.r?.['f' + p.m] || own.labelDisplayUnits === 1 && own.labelPrecision === undefined) ? p.text : display(now(p), { format: data.fields[p.m]?.format, units: own.labelDisplayUnits ?? 0, precision: own.labelPrecision, reference: most, late: true });
+        const own = pick(raw.labels, undefined, { row: p.r, data }), style = own.funnelLabelStyle ?? 'Data', value = p.lit === undefined && (p.r?.['f' + p.m] || own.labelDisplayUnits === 1 && own.labelPrecision === undefined) ? p.text : display(now(p), { format: data.fields[p.m]?.format, units: own.labelDisplayUnits ?? 0, precision: own.labelPrecision, reference: most });
         const share = x => display(now(p) / (x || 1), { format: '0%', precision: own.percentageLabelPrecision ?? 1 }).replace('.0%', '%');
         // The first bar has nothing to be a share of.
         const part = /percent of (first|previous)/i.exec(style)?.[1].toLowerCase(), of = part && (k || !style.includes('Data')) && share(part === 'first' ? first : now(parts[k - 1] ?? p));
@@ -109,7 +111,7 @@ export function Treemap({ o, raw, data, theme, area, ui }) {
   const groups = [...Map.groupBy(cells, c => c.name)].sort(([, a], [, b]) => sum(b) - sum(a)), place = group === undefined ? undefined : hues(theme, data.fields[group].label, groups.map(([, list]) => list[0].r['p' + group])), items = groups.map(([name, list]) => ({ name, i: list[0].i, color: colorOf(raw, data, theme, list[0].r, list[0].m, group === undefined ? list[0].k : place(list[0].r['p' + group])) }));
   const show = pick(o.legend).show === true, room = legendRoom({ show, o, area, items }), l = pick(o.categoryLabels), d = pick(o.labels), ls = pt(l.fontSize ?? 9), ds = pt(d.fontSize ?? 9), family = font(l.fontFamily), white = l.color ?? '#FFFFFF', most = Math.max(...cells.map(c => c.value ?? 0));
   const lit = n => n.data.r?.part === undefined ? undefined : n.data.r.part?.['p' + n.data.m] ?? 0; // the share a click in another visual marks
-  const say = n => display(lit(n) ?? n.data.value, { format: data.fields[n.data.m]?.format, units: d.labelDisplayUnits ?? 0, precision: d.labelPrecision, reference: most, late: true });
+  const say = n => display(lit(n) ?? n.data.value, { format: data.fields[n.data.m]?.format, units: d.labelDisplayUnits ?? 0, precision: d.labelPrecision, reference: most });
   const root = treemap().size([room.width, room.height]).paddingInner(details === undefined ? 2 : 0)(hierarchy({ children: groups.map(([name, list], k) => ({ name, color: items[k].color, children: list })) }).sum(x => Math.max(0, x.value ?? 0)).sort((a, b) => b.value - a.value));
   return (
     <Legend {...room} o={o} show={show} items={items}><svg width={room.width} height={room.height} aria-hidden>
@@ -128,11 +130,11 @@ export function Treemap({ o, raw, data, theme, area, ui }) {
 export function Gauge({ o, raw, data, theme, area }) {
   const r0 = data.rows[0] ?? {}, get = name => { const i = role(data, name)[0]; return i === undefined ? undefined : r0['p' + i]; }, at = role(data, 'Y')[0], format = data.fields[at]?.format;
   const axis = pick(o.axis), value = get('Y') ?? 0, low = get('MinValue') ?? axis.min ?? 0, target = get('TargetValue') ?? axis.target, high = get('MaxValue') ?? axis.max ?? (/%/.test(format ?? '') ? 1 : value > 0 ? value * 2 : 1);
-  const l = pick(o.labels), t = pick(o.target), c = pick(o.calloutValue), p = pick(raw.dataPoint, undefined, { row: r0, data }), ls = pt(l.fontSize ?? 9), ends = [low, high].map(n => display(n, { format, units: l.labelDisplayUnits ?? 0, precision: l.labelPrecision, reference: high }));
+  const l = pick(o.labels), t = pick(o.target), c = pick(o.calloutValue), p = pick(raw.dataPoint, undefined, { row: r0, data }), ls = pt(l.fontSize ?? 9), ends = [low, high].map(n => display(n, { format, units: l.labelDisplayUnits ?? 0, precision: l.labelPrecision, reference: high, single: true }));
   // The ends of the scale stand beside the arc, the target above it.
   const side = 8 + Math.max(l.show !== false ? Math.max(...ends.map(e => textWidth(e, ls, font(l.fontFamily)))) : 0, target !== undefined && t.show !== false ? 34 : 0), cx = area.width / 2, cy = area.height - 5, r = Math.max(10, Math.min(cx - side, cy - (target !== undefined ? 13.5 : 4))), inner = r * 0.7;
   const angle = n => -Math.PI / 2 + Math.PI * Math.max(0, Math.min(1, (n - low) / ((high - low) || 1))), arc = (a, b) => arcShape()({ innerRadius: inner, outerRadius: r, startAngle: a, endAngle: b });
-  const say = (n, more) => display(n, { format, ...more }), cs = Math.min(pt(c.fontSize ?? 27), inner * 0.5), ta = target !== undefined && angle(target), dir = q => [cx + Math.sin(ta) * q, cy - Math.cos(ta) * q];
+  const say = (n, more) => display(n, { format, single: true, ...more }), cs = Math.min(pt(c.fontSize ?? 27), inner * 0.5), ta = target !== undefined && angle(target), dir = q => [cx + Math.sin(ta) * q, cy - Math.cos(ta) * q];
   return (
     <svg width={area.width} height={area.height} aria-hidden data-i={0}><g transform={`translate(${cx},${cy})`}><path d={arc(-Math.PI / 2, Math.PI / 2)} fill={p.backgroundFill ?? '#C8C6C4'} /><path d={arc(-Math.PI / 2, angle(value))} fill={p.fill ?? theme.dataColors[0]} /></g>
       {target !== undefined && target !== null && <><line x1={dir(inner)[0]} y1={dir(inner)[1]} x2={dir(r)[0]} y2={dir(r)[1]} stroke={p.target ?? INK} strokeWidth="2" />{t.show !== false && <Text x={dir(r + 10)[0]} y={dir(r + 10)[1]} anchor={Math.abs(ta) < 0.15 ? 'middle' : ta < 0 ? 'end' : 'start'} {...words(t)} text={say(target, { units: t.labelDisplayUnits ?? 0, precision: t.labelPrecision })} />}</>}
@@ -144,16 +146,16 @@ export function Gauge({ o, raw, data, theme, area }) {
 export function Kpi({ o, data, theme, area }) {
   const at = role(data, 'Indicator')[0], goals = role(data, 'Goal'), trend = role(data, 'TrendLine')[0], points = data.rows.filter(r => typeof r['p' + at] === 'number'), last = points.at(-1) ?? data.rows.at(-1) ?? {};
   const n = pick(o.indicator), g = pick(o.goals), s = pick(o.status), t = pick(o.trendline), value = last['p' + at], goal = goals.length ? last['p' + goals[0]] : undefined, format = data.fields[at]?.format;
-  const way = (s.direction ?? 'Positive') === 'Positive' ? 1 : -1, state = goal === undefined || goal === null ? 'neutral' : (value - goal) * way > 0 ? 'good' : value === goal ? 'neutral' : 'bad';
+  const way = (s.direction ?? 'Positive') === 'Positive' ? 1 : -1, units = n.indicatorDisplayUnits || 1 /* it chooses none by itself */, state = goal === undefined || goal === null ? 'neutral' : (value - goal) * way > 0 ? 'good' : value === goal ? 'neutral' : 'bad';
   const color = { good: s.goodColor ?? theme.good ?? '#1AAB40', neutral: s.neutralColor ?? '#D9B300', bad: s.badColor ?? theme.bad ?? '#D64554' }[state], size = n.fontSize ? pt(n.fontSize) : Math.min(60, area.height * 0.3), gs = pt(g.fontSize ?? g.goalFontSize ?? 12), d = pick(o.lastDate);
   const x = scaleLinear().domain([0, Math.max(1, points.length - 1)]).range([0, area.width]), all = points.map(r => r['p' + at]), low = Math.min(...all), high = Math.max(...all), y = scaleLinear().domain([low, high > low ? high : low + 1]).range([area.height, 0]);
-  const gap = goal ? (value - goal) / Math.abs(goal) : undefined, plus = gap > 0 ? '+' : '', distance = (g.distanceLabel ?? 'Percent').toLowerCase().split(', ').map(k => plus + (k === 'value' ? display(value - goal, { format, units: n.indicatorDisplayUnits ?? 0, precision: g.labelPrecision, loose: true }) : display(gap, { format: '0.00%' }))).join(', ');
+  const gap = goal ? (value - goal) / Math.abs(goal) : undefined, plus = gap > 0 ? '+' : '', distance = (g.distanceLabel ?? 'Percent').toLowerCase().split(', ').map(k => plus + (k === 'value' ? display(value - goal, { format, units, precision: g.labelPrecision, loose: true }) : display(gap, { format: '0.00%' }))).join(', ');
   return (
     <div className="fill" style={{ position: 'relative' }} data-i={data.rows.indexOf(last)}>
       {t.show !== false && trend !== undefined && points.length > 1 && <svg width={area.width} height={area.height} aria-hidden style={{ position: 'absolute' }}><path d={areaShape().x((_, i) => x(i)).y0(area.height).y1(r => y(r['p' + at]))(points)} fill={alpha(color, 100 - (100 - (t.transparency ?? 20)) * 2 / 3)} /></svg>}
       <div style={{ position: 'relative', height: '100%', display: 'flex', flexDirection: 'column', alignItems: { left: 'flex-start', right: 'flex-end' }[n.horizontalAlignment] ?? 'center', justifyContent: { top: 'flex-start', bottom: 'flex-end' }[n.verticalAlignment] ?? 'center' }}>
-        <div style={{ fontFamily: font(n.fontFamily), fontSize: size, fontWeight: n.bold ? 700 : 400, color: n.fontColor ?? color, lineHeight: 1.1 }}>{display(value, { format, units: n.indicatorDisplayUnits ?? 0, precision: n.indicatorPrecision, loose: true })}{n.showIcon !== false && state !== 'neutral' && <span style={{ fontSize: '0.5em', verticalAlign: '0.25em', marginLeft: 4 }}>{state === 'good' ? '✓' : '!'}</span>}</div>
-        {goal !== undefined && g.showGoal !== false && <div style={{ fontFamily: font(g.fontFamily), fontSize: gs, color: g.goalFontColor ?? g.fontColor ?? INK }}>{g.goalText ?? 'Goal'}: {display(goal, { format, units: n.indicatorDisplayUnits ?? 0, precision: g.labelPrecision, loose: true })}{g.showDistance !== false && gap !== undefined && ` (${distance})`}</div>}
+        <div style={{ fontFamily: font(n.fontFamily), fontSize: size, fontWeight: n.bold ? 700 : 400, color: n.fontColor ?? color, lineHeight: 1.1 }}>{display(value, { format, units, precision: n.indicatorPrecision, loose: true })}{n.showIcon !== false && state !== 'neutral' && <span style={{ fontSize: '0.5em', verticalAlign: '0.25em', marginLeft: 4 }}>{state === 'good' ? '✓' : '!'}</span>}</div>
+        {goal !== undefined && g.showGoal !== false && <div style={{ fontFamily: font(g.fontFamily), fontSize: gs, color: g.goalFontColor ?? g.fontColor ?? INK }}>{g.goalText ?? 'Goal'}: {display(goal, { format, units, precision: g.labelPrecision, loose: true })}{g.showDistance !== false && gap !== undefined && ` (${distance})`}</div>}
         {trend !== undefined && d.show === true && <div style={{ fontFamily: font(d.lastDateFontFamily), fontSize: pt(d.fontSize ?? 9), color: d.lastDateFontColor ?? INK }}>{last['t' + trend]}</div>}
       </div>
     </div>);

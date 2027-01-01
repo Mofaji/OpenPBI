@@ -9,7 +9,7 @@ import { display, pick } from './style.js';
 let palette = [];
 expressionFunction('pbiColor', (which, percent = 0) => { const hex = typeof which === 'number' ? palette[which % palette.length] : which, to = percent > 0 ? 255 : 0; return /^#[0-9a-f]{6}$/i.test(hex) && percent ? '#' + [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).map(c => Math.round(c + (to - c) * Math.abs(percent)).toString(16).padStart(2, '0')).join('') : hex; });
 expressionFunction('pbiFormat', (value, format) => display(value, { format, units: 1 }));
-expressionFunction('pbiFormatAutoUnit', (value, format) => display(value, { format }));
+expressionFunction('pbiFormatAutoUnit', (value, format) => display(value, { format, early: true }));
 // ponytail: a click inside a Deneb drawing does not filter other visuals yet. The drawing itself still works.
 for (const name of ['pbiCrossFilterApply', 'pbiCrossFilterClear']) expressionFunction(name, () => null);
 const nothing = { load: () => Promise.reject(new Error('blocked')), sanitize: () => Promise.reject(new Error('blocked')), http: () => Promise.reject(new Error('blocked')), file: () => Promise.reject(new Error('blocked')) };

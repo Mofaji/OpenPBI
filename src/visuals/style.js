@@ -129,14 +129,17 @@ const SCALES = [[1e12, 'T'], [1e9, 'bn'], [1e6, 'M'], [1e3, 'K']];
 export const decimals = (format, n) => format.replace(/0(\.[0#]+)?(?=[^0#]*$|[^0#.]*;)/g, '0' + (n ? '.' + '0'.repeat(n) : ''));
 // Power BI writes no point after a number without its optional decimals, and no minus before a zero.
 export const tidy = (text, format) => { const t = /\.#/.test(format) ? text.replace(/(\d)\.(?!\d)/, '$1') : text; return /^-[^1-9]*0[^1-9]*$/.test(t) ? t.slice(1) : t; };
+// Three digits of a number decide whether it reaches a unit: 999,999 is written as 1M, not as 1,000K.
+const reaches_ = (size, unit) => unit - size < 10 ** (Math.floor(Math.log10(size || 1)) - 3);
 const try_ = (format, number) => { try { return tidy(excelFormat(format, number), format); } catch { return String(number); } };
 // A number as a label: units 0 = automatic K, M, bn; 1 = none. reference: the value that decides the unit, such as the end of an axis.
 // Without a precision a short number has the decimals of its format; loose: only those it needs.
-// late: the labels of a chart change to M at a million; an axis or a card does so at a tenth of it.
-export function display(value, { format, units = 0, precision, reference = value, loose, late } = {}) {
+// single, for an older card or a gauge: a number below 10,000 stays in full when its format has less than two decimals.
+// early, for an axis: M begins at 0.1M. All this is as measured in Desktop, and as in Microsoft's formatting package for custom visuals.
+export function display(value, { format, units = 0, precision, reference = value, loose, single, early } = {}) {
   if (value === null || value === undefined || typeof value === 'string') return value ?? '';
-  const percent = /%/.test(format ?? ''), size = Math.abs(reference), at = late ? 10 : 1;
-  const scale = percent || units === 1 ? null : units ? SCALES.find(s => s[0] === units) : size >= 1e11 * at ? SCALES[0] : size >= 1e8 * at ? SCALES[1] : size >= 1e5 * at ? SCALES[2] : size >= 1e4 ? SCALES[3] : null;
+  const percent = /%/.test(format ?? ''), size = Math.abs(reference), full = single && size < 1e4 && format && !/\.[0#]{2}/.test(format);
+  const scale = percent || full && !units || units === 1 ? null : SCALES.find(([unit]) => units ? unit === units : reaches_(size, early && unit > 1e3 ? unit / 10 : unit));
   if (!scale) {
     if (precision !== undefined && precision !== null) return try_(decimals(format && format !== 'General' ? format : '#,0', precision), value);
     return format && format !== 'General' ? try_(format, value) : value.toLocaleString('en-US', { maximumFractionDigits: 2 });

@@ -3,17 +3,17 @@
 import { area as areaShape, curveLinear, curveMonotoneX, curveStep, line as lineShape } from 'd3-shape';
 import { alpha, arrange, DASH, display, font, lineHeight, pick, pt, radius, resource, surface, VERTICAL } from './style.js';
 
-const say = (r, i, field, s, blank = '(Blank)', late) => {
+const say = (r, i, field, s, blank = '(Blank)', single) => {
   const value = r?.['p' + i];
   if (value === null || value === undefined) return r?.['t' + i] || (s.showBlankAs ?? blank); // "…" when it could not be calculated
-  return typeof value === 'string' || (s.labelDisplayUnits === 1 && s.labelPrecision === undefined) || field?.type === 'dateTime' ? r['t' + i] : display(value, { format: field?.format, units: s.labelDisplayUnits ?? 0, precision: s.labelPrecision, late });
+  return typeof value === 'string' || (s.labelDisplayUnits === 1 && s.labelPrecision === undefined) || field?.type === 'dateTime' ? r['t' + i] : display(value, { format: field?.format, units: s.labelDisplayUnits ?? 0, precision: s.labelPrecision, single });
 };
 
 export function Card({ v, o, data, theme }) {
   const l = pick(o.labels), c = pick(o.categoryLabels), callout = theme.text.callout ?? {}, at = data.fields.findIndex(f => f.role === 'Values');
   return (
     <div className="fill card" data-i={0} style={{ whiteSpace: pick(o.wordWrap).show === false ? 'nowrap' : 'pre-wrap' }}>
-      <div style={{ fontFamily: font(l.fontFamily ?? callout.fontFace), fontSize: pt(l.fontSize ?? callout.fontSize ?? 27), color: l.color ?? callout.color, fontWeight: l.bold ? 700 : 400, fontStyle: l.italic ? 'italic' : undefined }}>{say(data.rows[0], at, data.fields[at], l) || '(Blank)'}</div>
+      <div style={{ fontFamily: font(l.fontFamily ?? callout.fontFace), fontSize: pt(l.fontSize ?? callout.fontSize ?? 27), color: l.color ?? callout.color, fontWeight: l.bold ? 700 : 400, fontStyle: l.italic ? 'italic' : undefined }}>{say(data.rows[0], at, data.fields[at], l, undefined, true) || '(Blank)'}</div>
       {c.show !== false && <div style={{ fontFamily: font(c.fontFamily), fontSize: pt(c.fontSize ?? 12), color: c.color, fontWeight: c.bold ? 700 : 400 }}>{data.fields[at]?.label}</div>}
     </div>);
 }
@@ -38,7 +38,7 @@ function Tiles({ cards, width, height, o, raw, data, theme, report, trend }) {
         const rule = divider.show !== false && `${divider.dividerWidth ?? 1}px solid ${alpha(divider.dividerColor ?? '#E6E6E6', divider.dividerTransparency)}`;
         const main = <>
           {side === 'above' && caption}
-          {value.show !== false && <div style={{ fontFamily: font(value.fontFamily), fontSize: pt(value.fontSize ?? 27), lineHeight: refs.length && !right ? 1 : undefined, color: value.fontColor, fontWeight: value.bold ? 700 : 400, fontStyle: value.italic ? 'italic' : undefined, textAlign: align, whiteSpace: value.textWrap === false ? 'nowrap' : 'pre-wrap', ...cut }}>{say(r, c, data.fields[c], value, '--', true)}</div>}
+          {value.show !== false && <div style={{ fontFamily: font(value.fontFamily), fontSize: pt(value.fontSize ?? 27), lineHeight: refs.length && !right ? 1 : undefined, color: value.fontColor, fontWeight: value.bold ? 700 : 400, fontStyle: value.italic ? 'italic' : undefined, textAlign: align, whiteSpace: value.textWrap === false ? 'nowrap' : 'pre-wrap', ...cut }}>{say(r, c, data.fields[c], value, '--')}</div>}
           {side === 'below' && caption}</>;
         const extra = refs.map(ref => {
           const s = pick((raw.referenceLabelValue ?? []).map(e => e.col === c && e.id !== ref.id && e.id !== 'default' && e.id !== undefined ? { ...e, id: 'other' } : e), ref.id, at), t = pick(raw.referenceLabelTitle, ref.id, at);

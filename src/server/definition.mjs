@@ -493,6 +493,7 @@ function readVisual(v, theme, model, packages) {
   }
   // The lines of a combo chart are not split by the legend of its columns, and a chart with a legend is sorted by the measure of the whole category.
   if ((/ComboChart$/.test(type) || data?.includes('Category') && !/^(scatter|pie|donut)|map$/i.test(type) && sortAt >= 0 && !isGroup(fields[sortAt])) && fields.some(f => f.role === 'Series')) levels.push(fields.flatMap((f, i) => isGroup(f) && !f.closed && ['Category', 'Rows'].includes(f.role) ? [i] : []));
+  if (type === 'donutChart' && o('centerValue').show === true && roleOf('Category').length) levels.push([]); // the value inside
   if (type === 'ganttChart' && roleOf('Category').length) levels.push(roleOf('Category')); // the rows of the groups
   // A new card with a trend line shows the value of the whole period, not of its last point.
   if (type === 'cardVisual' && fields.some(f => f.role === 'TrendVisualCategory')) levels.push(fields.flatMap((f, i) => isGroup(f) && f.role === 'Rows' ? [i] : []));
