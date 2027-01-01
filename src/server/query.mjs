@@ -197,6 +197,7 @@ export function rowsDax(bim, query, { filters, tests, within = [], picked }, ope
   };
 }
 
+const LOST = Symbol('a value that could not be calculated'); // not null, which is a blank
 const jsonValue = v => typeof v === 'bigint' ? Number(v) : v instanceof Date ? v.toISOString() : v ?? null;
 
 export function formatValue(value, format) {
@@ -368,13 +369,16 @@ async function answerOf(report, saved, state = {}, timeout) {
     const { rows } = await run(`EVALUATE ${test ? `FILTER(${keys}, [z] = 1)` : keys}`);
     if (rows.length * wanted.values.length > 400) throw new Error('Interrupted: too many values to calculate one by one');
     const literal = (v, k) => v === null || v === undefined ? 'BLANK()' : v instanceof Date ? daxLiteral(v.toISOString(), 'dateTime') : typeof v === 'string' ? text(v) : typeof v === 'boolean' ? (v ? 'TRUE()' : 'FALSE()') : String(v);
-    const tooLarge = new Set(); // formatting that is too large for the first row is not tried for the others
-    const complete = async r => [...r.slice(0, wanted.columns.length), ...await Promise.all(wanted.values.map(([name, dax]) => name === 'z' ? 1 : tooLarge.has(name) ? null :
-      run(`EVALUATE ROW("v", CALCULATE(${dax.replace(/^IGNORE\((.*)\)$/s, '$1')}, ${[...applied.filters, ...wanted.columns.map((c, k) => `TREATAS({${literal(r[k])}}, ${c})`)].join(', ')}))`).then(x => x.rows[0]?.[0] ?? null, e => { if (e.code === 'BUSY' || name[0] !== 'b') throw e; if (/too large/.test(e.message)) tooLarge.add(name); return null; })))]; // only formatting may be missing: a missing value looks like a blank
+    const tooLarge = new Set(), missing = name => name[0] === 'b' ? null : LOST; // what is too large for the first row is not tried for the others
+    const may = query.last ? /^b/ : /^[pfb]/; // a value (p), its format (f) or the look (b) may be missing; not what sorts or filters the rows, nor the last value of a KPI
+    let why;
+    const complete = async r => [...r.slice(0, wanted.columns.length), ...await Promise.all(wanted.values.map(([name, dax]) => name === 'z' ? 1 : tooLarge.has(name) ? missing(name) :
+      run(`EVALUATE ROW("v", CALCULATE(${dax.replace(/^IGNORE\((.*)\)$/s, '$1')}, ${[...applied.filters, ...wanted.columns.map((c, k) => `TREATAS({${literal(r[k])}}, ${c})`)].join(', ')}))`).then(x => x.rows[0]?.[0] ?? null, e => { if (e.code === 'BUSY' || !may.test(name)) throw e; if (/too large/.test(e.message)) tooLarge.add(name); if (name[0] !== 'b') why = e; return missing(name); })))];
     const full = rows.length ? [await complete(rows[0]), ...await Promise.all(rows.slice(1).map(complete))] : [];
     const shown = full.filter(r => !wanted.values.some(([n]) => n[0] === 'p') || wanted.values.some(([n], k) => n[0] === 'p' && r[wanted.columns.length + k] !== null));
-    const by = wanted.order.map(([name, down]) => [wanted.keys.indexOf(name), down]).filter(([at]) => at >= 0), rank = (a, b) => a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1;
-    shown.sort((a, b) => { for (const [at, down] of by) { const c = rank(a[at], b[at]); if (c) return down ? -c : c; } return 0; });
+    if (why && !shown.some(r => wanted.values.some(([n], k) => n[0] === 'p' && r[wanted.columns.length + k] !== LOST))) throw why; // nothing to show
+    const by = wanted.order.map(([name, down]) => [wanted.keys.indexOf(name), down]).filter(([at]) => at >= 0), plain = v => v === LOST ? null : v, rank = (a, b) => a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1;
+    shown.sort((a, b) => { for (const [at, down] of by) { const c = rank(plain(a[at]), plain(b[at])); if (c) return down ? -c : c; } return 0; });
     return { rows: shown };
   };
   // The small lines in the cells of a table: for every row the values along one more column, as [place, value].
@@ -399,6 +403,7 @@ async function answerOf(report, saved, state = {}, timeout) {
   const sparks = (groups, given) => Promise.all(query.fields.flatMap((f, i) => f.spark ? [line(f, i, groups, given).catch(e => { if (e.code === 'BUSY') throw e; return [i, new Map(), 0]; })] : [])); // a table without its small lines is still a table
   // A filter on a measure tests the rows that are shown. A total is that of the rows that pass, whatever the measure says of the total itself.
   const passed = applied.tests.length && open.length && { ...applied, tests: [], filters: [...applied.filters, `FILTER(${summarize([...new Set(open.map(i => columnRef(query.fields[i])))], applied.filters, [['z', `IF(${applied.tests.join(' && ')}, 1, 0)`]])}, [z] = 1)`] };
+  let lost = false;
   const level = async groups => {
     const given = passed && open.some(i => !groups.includes(i)) ? passed : applied, wanted = rowsDax(bim, query, given, groups);
     if (!wanted) return { rows: [] };
@@ -412,10 +417,13 @@ async function answerOf(report, saved, state = {}, timeout) {
       for (const [i, f] of query.fields.entries()) {
         await pause(report.by); // a text takes about 0.01 ms, and there can be a million of them
         const from = 'p' + i in raw ? i : groups.find(g => sameField(query.fields[g], f));
-        if (from !== undefined && 'p' + from in raw) Object.assign(row, { ['p' + i]: jsonValue(raw['p' + from]), ['t' + i]: formatValue(raw['p' + from], raw['f' + i] ?? f.format) });
+        if (from === undefined || !('p' + from in raw)) continue;
+        const gone = raw['p' + from] === LOST || raw['f' + i] === LOST;
+        lost ||= gone;
+        Object.assign(row, gone ? { ['p' + i]: null, ['t' + i]: '…' } : { ['p' + i]: jsonValue(raw['p' + from]), ['t' + i]: formatValue(raw['p' + from], raw['f' + i] ?? f.format) });
       }
       for (const [i, by, whole] of drawn) { row['p' + i] = by.get(JSON.stringify(groups.map(g => row['p' + g]))) ?? null; if (rows.length >= whole) row['t' + i] = '…'; }
-      for (const k in raw) if (k[0] === 'f' && raw[k] !== null) row[k] = raw[k]; // the format this row's value brings along
+      for (const k in raw) if (k[0] === 'f' && raw[k] !== null && raw[k] !== LOST) row[k] = raw[k]; // the format this row's value brings along
       for (const i of groups) if ('o' + i in raw) row['o' + i] = jsonValue(raw['o' + i]);
       for (const [i, b] of query.bindings.entries()) if (b.perRow) { await pause(report.by); const v = raw['b' + i]; row['b' + i] = jsonValue(v); if (v !== null && v !== undefined && typeof v !== 'string') row['x' + i] = formatValue(v, b.measure && findMeasure(bim, b.measure)?.formatString); }
       rows.push(row);
@@ -428,6 +436,6 @@ async function answerOf(report, saved, state = {}, timeout) {
   };
   const levels = !view ? query.levels ?? [] : query.totals ? subtotals(query.fields, open, query.totals) : [];
   const [props, main, ...rest] = await Promise.all([Promise.all(once), query.fields.length ? level(open) : { rows: [] }, ...levels.map(level)]);
-  return { ...lasts(), ...(sort && { sort }), props: Object.fromEntries(props.flat()), ...main, ...(rest.length && { levels: rest.map((r, i) => ({ open: levels[i], rows: r.rows, ...(r.more && { more: true }) })) }), ...(fields && { fields }),
+  return { ...lasts(), ...(sort && { sort }), ...(lost && { lost }), props: Object.fromEntries(props.flat()), ...main, ...(rest.length && { levels: rest.map((r, i) => ({ open: levels[i], rows: r.rows, ...(r.more && { more: true }) })) }), ...(fields && { fields }),
     ...(query.totals && query.sort.some(s => !isGroup(s.field)) && { scattered: true }) }; // a matrix by value: the cells that are left out can be anywhere
 }

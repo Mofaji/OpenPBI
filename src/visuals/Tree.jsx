@@ -20,7 +20,7 @@ export function Tree({ v, o, raw, data, ui, theme, area }) {
   const front = theme.foreground ?? '#252423', back = theme.background ?? '#FFFFFF', accent = tree.accentColor ?? theme.dataColors[0], faint = pale(front, back), line = tree.connectorDefaultColor ?? faint, text = names.categoryLabelFontColor ?? front;
 
   let error, cut;
-  const { levels } = state, { shown, busy } = state.folded ? { shown: [] } : resolve(state, fields, { rowsOf: (field, point) => { const answer = level({ open: [field], ...(Object.keys(point).length && { point }) }); error ??= answer.error; if (answer.more) cut = answer; return answer.error ? [] : answer.rows; }, number, relative: analysis.aiMode === 'relative' });
+  const { levels } = state, { shown, busy } = state.folded ? { shown: [] } : resolve(state, fields, { rowsOf: (field, point) => { const answer = level({ open: [field], ...(Object.keys(point).length && { point }) }); error ??= answer.error; if (answer.more || answer.lost) cut = answer; return answer.error ? [] : answer.rows; }, number, relative: analysis.aiMode === 'relative' });
   const used = new Set([...levels.map(l => l.field), ...shown.map(l => l.field)]), free = fields.filter(f => !used.has(f)), said = r => {
     const from = ui.marked ? r.part : r;
     return !from ? '' : numbers.dataLabelDisplayUnits === undefined && numbers.dataLabelPrecision === undefined ? from['t' + value] : display(from['p' + value], { format: from['f' + value] ?? measure.format, units: numbers.dataLabelDisplayUnits ?? 1, precision: numbers.dataLabelPrecision });

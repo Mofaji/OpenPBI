@@ -84,7 +84,7 @@ const groupsOf = fields => fields.flatMap((f, i) => f.type && !f.closed ? [i] : 
 export function join(whole, share, fields) {
   const groups = groupsOf(fields), lines = fields.flatMap((f, k) => f.role === 'Y2' ? [k] : []), key = r => JSON.stringify(groups.map(k => r['p' + k]));
   const mark = (rows, parts) => { const of = new Map(parts.map(r => [key(r), r])); return rows.map(r => { const part = of.get(key(r)) ?? null; return { ...r, ...Object.fromEntries(lines.flatMap(k => ['p', 't', 'f'].map(x => [x + k, part?.[x + k] ?? null]))), part }; }); };
-  return { ...whole, rows: mark(whole.rows, share.rows), ...(whole.levels && { levels: whole.levels.map((l, i) => ({ ...l, rows: mark(l.rows, share.levels?.[i]?.rows ?? []) })) }) };
+  return { ...whole, lost: whole.lost || share.lost, rows: mark(whole.rows, share.rows), ...(whole.levels && { levels: whole.levels.map((l, i) => ({ ...l, rows: mark(l.rows, share.levels?.[i]?.rows ?? []) })) }) };
 }
 
 const listOf = names => names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0] ?? '';
@@ -169,7 +169,7 @@ export function Visual({ v, ui }) {
   own.spots = spots.current; own.marked = !!marks && !!share.data; own.chosen = mine?.[0];
   own.useLevels = () => {
     const ask = useAsk(report);
-    return asked => { const whole = ask({ ...body, ...(marks && { cross: undefined }), view: asked }), part = marks ? ask({ ...body, highlight: true, view: asked }) : whole; return { error: whole.error ?? part.error, more: whole.data?.more, rows: whole.data && part.data && (marks ? join(whole.data, part.data, data.fields).rows : whole.data.rows) }; };
+    return asked => { const whole = ask({ ...body, ...(marks && { cross: undefined }), view: asked }), part = marks ? ask({ ...body, highlight: true, view: asked }) : whole; return { error: whole.error ?? part.error, more: whole.data?.more, lost: whole.data?.lost || part.data?.lost, rows: whole.data && part.data && (marks ? join(whole.data, part.data, data.fields).rows : whole.data.rows) }; };
   };
   own.isPicked = i => !!mine && own.isOn(i) && mine.some(q => Object.keys(q).length && Object.keys(q).every(k => fields[k].role === 'Category')); // its name on the axis goes bold
   // For a custom visual, which tells itself what is under the pointer.

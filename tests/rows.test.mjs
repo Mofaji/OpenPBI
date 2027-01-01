@@ -13,7 +13,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-rows-')), put = (file
 const column = (name, dataType, more) => ({ name, dataType, sourceColumn: name, ...more }), measure = (name, expression) => ({ name, expression, formatString: '#,0' });
 const model = { culture: 'en-US', roles: [], relationships: [], tables: [
   { name: 'Day', columns: [column('Day', 'dateTime'), column('Steps', 'int64')], measures: [measure('Steps of the day', 'SUM(Day[Steps])')] },
-  { name: 'Shop', columns: [column('Shop', 'string'), column('Size', 'string', { sortByColumn: 'Order' }), column('Order', 'int64'), column('Sales', 'int64')], measures: [measure('Sold', 'SUM(Shop[Sales])'), measure('Sold, but not in medium shops', 'CALCULATE([Sold], KEEPFILTERS(Shop[Size] <> "Medium"))'), measure('Colour', 'IF([Sold] > 4000000, "#00FF00", "#FF0000")')] },
+  { name: 'Shop', columns: [column('Shop', 'string'), column('Size', 'string', { sortByColumn: 'Order' }), column('Order', 'int64'), column('Sales', 'int64')], measures: [measure('Sold', 'SUM(Shop[Sales])'), { ...measure('Sold, but not in medium shops', 'CALCULATE([Sold], KEEPFILTERS(Shop[Size] <> "Medium"))'), formatStringDefinition: { expression: '"#,0 \\p\\i\\e\\c\\e\\s"' } }, measure('Colour', 'IF([Sold] > 4000000, "#00FF00", "#FF0000")')] },
   { name: 'Grid', columns: [column('Product', 'string'), column('Month', 'int64'), column('Units', 'int64')], measures: [measure('Units sold', 'SUM(Grid[Units])')] },
   { name: 'Visit', columns: [column('Door', 'string'), column('Day', 'dateTime'), column('People', 'int64')], measures: [measure('Visits', 'SUM(Visit[People])')] },
 ] };
@@ -35,6 +35,7 @@ put('report.json', {}); put('pages/pages.json', { pageOrder: ['p'], activePageNa
 visual('kpi', 'kpi', { Indicator: [M('Steps of the day')], TrendLine: [C('Day', 'Day')] });
 visual('plain kpi', 'kpi', { Indicator: [M('Steps of the day')] });
 visual('table', 'tableEx', { Values: [C('Shop', 'Shop'), C('Shop', 'Size'), M('Sold')] }, [C('Shop', 'Shop'), 'Ascending']);
+visual('kpi by size', 'kpi', { Indicator: [M('Sold, but not in medium shops')], TrendLine: [C('Shop', 'Size')] });
 visual('sizes', 'columnChart', { Category: [C('Shop', 'Size')], Y: [M('Sold, but not in medium shops')] }, undefined, { dataPoint: [{ properties: { fill: { solid: { color: { expr: M('Colour') } } } }, selector: { data: [{ dataViewWildcard: { matchingOption: 1 } }] } }] });
 const line = (along, of) => ({ SparklineData: { Measure: M(of), Groupings: [along] } });
 visual('lines', 'tableEx', { Values: [C('Grid', 'Product'), line(C('Grid', 'Month'), 'Units sold')] });
@@ -65,12 +66,17 @@ test('a table is sorted by the server: over all its rows, and by the sort-by col
   for (const state of [{}, { sort: { field: 3, descending: true } }]) { const { rows, sort } = await ask('table', state); assert.deepEqual([rows[0].p0, sort], ['Shop 0001', undefined]); }
 });
 
-test('when values are calculated one by one, a missing one is an error and not a gap', async () => {
-  const whole = /SUMMARIZECOLUMNS[^]*"p1"/, shown = { Small: '#00FF00', Large: '#00FF00' }, colours = ({ rows }) => Object.fromEntries(rows.map(r => [r.p0, r.b0]));
-  assert.deepEqual(colours(await ask('sizes')), shown, 'all at once: no row for the medium shops, which have no value');
-  assert.deepEqual(colours(await without('sizes', whole)), shown, 'one by one: the same');
-  await assert.rejects(without('sizes', whole, /Sold, but[^]*"Large"/), /Interrupted/, 'the value of the large shops is missing');
-  assert.deepEqual(colours(await without('sizes', whole, /Colour[^]*"Large"/)), { ...shown, Large: null }, 'a colour may be missing');
+test('when values are calculated one by one, a missing one is marked and not left out', async () => {
+  const whole = /SUMMARIZECOLUMNS[^]*"p1"/, all = await ask('sizes'), large = (more, without) => ({ ...all, rows: all.rows.map(r => r.p0 === 'Large' ? Object.fromEntries(Object.entries({ ...r, ...more }).filter(([k]) => k !== without)) : r) });
+  assert.deepEqual(all.rows.map(r => [r.p0, r.t1.replace(/[\d,]+/, 'n'), r.b0]), [['Small', 'n pieces', '#00FF00'], ['Large', 'n pieces', '#00FF00']], 'all at once: no row for the medium shops, which have no value');
+  assert.deepEqual(await without('sizes', whole), all, 'one by one: the same');
+  assert.deepEqual(await without('sizes', whole, /Sold, but[^F]*"Large"/), { ...large({ p1: null, t1: '…' }), lost: true }, 'the value of the large shops is missing');
+  assert.deepEqual(await without('sizes', whole, /FormatString[^]*"Large"/), { ...large({ p1: null, t1: '…' }, 'f1'), lost: true }, 'a number without its unit could be read wrongly');
+  assert.deepEqual(await without('sizes', whole, /Colour[^]*"Large"/), large({ b0: null }), 'a colour may be missing');
+  await assert.rejects(without('sizes', whole, /Sold, but/), /Interrupted/, 'nothing could be calculated');
+  const kpi = /SUMMARIZECOLUMNS[^]*"p0"/;
+  assert.deepEqual(await without('kpi by size', kpi), await ask('kpi by size'));
+  await assert.rejects(without('kpi by size', kpi, /Sold, but[^F]*"Large"/), /Interrupted/, 'a KPI shows its last value, and not the one before it');
 });
 
 test('a matrix gets whole rows first, and every level says whether it is complete', async () => {

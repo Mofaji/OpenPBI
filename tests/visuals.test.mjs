@@ -279,11 +279,17 @@ test('a tooltip and a table of words leave out pictures and small lines', () => 
 test('a visual that did not get all its rows says so', async () => {
   const { cutNote } = await import('../src/visuals/style.js'), rows = n => Array.from({ length: n }, (_, i) => ({ p0: 'S' + i, t0: 'S' + i, p1: i, t1: String(i) })), fields = [{ role: 'Values', label: 'Shop', type: 'string' }, { role: 'Values', label: 'Sales' }];
   assert.deepEqual([cutNote?.({ rows: rows(3500), more: true }), cutNote?.({ rows: rows(3500), more: true }, 'last'), cutNote?.({ rows: rows(3500), more: false }), cutNote?.({ rows: [] })], ['Showing the first 3,500 rows.', 'Showing the last 3,500 rows.', '', '']);
+  assert.deepEqual([cutNote({ rows: [], lost: true }), cutNote({ rows: rows(10), more: true, lost: true })], ['Some values could not be calculated.', 'Showing the first 10 rows. Some values could not be calculated.']);
   for (const [name, said, props] of [['Table', 'Showing the first 1,000 rows.'], ['Slicer', 'Showing the first 1,000 values.'], ['Slicer', 'Showing the first 1,000 values.', { o: { data: [{ mode: 'Single' }] } }]]) for (const more of [true, false])
     assert.equal(draw(name, { fields: name === 'Slicer' ? fields.slice(0, 1) : fields, rows: rows(1000), more }, props).split(said).length - 1, more ? 1 : 0, `${name}, ${more ? 'cut' : 'complete'}`);
   // A tree asks for every level by itself.
-  const tree = more => draw('Tree', { fields: [{ role: 'Analyze', label: 'Sales' }, { role: 'ExplainBy', label: 'Shop', type: 'string' }], rows: [{ p0: 9, t0: '9' }] }, { v: { tree: { levels: [{ field: 1 }], path: [] } }, ui: { useLevels: () => () => ({ rows: [{ p0: 9, t0: '9', p1: 'A', t1: 'A' }], more }) } });
+  const tree = (more, lost) => draw('Tree', { fields: [{ role: 'Analyze', label: 'Sales' }, { role: 'ExplainBy', label: 'Shop', type: 'string' }], rows: [{ p0: 9, t0: '9' }] }, { v: { tree: { levels: [{ field: 1 }], path: [] } }, ui: { useLevels: () => () => ({ rows: [{ p0: 9, t0: '9', p1: 'A', t1: 'A' }], more, lost }) } });
   assert.deepEqual([tree(true), tree(false)].map(html => /Showing the first 1 rows/.test(html)), [true, false]);
+  assert.ok(tree(false, true).includes('Some values could not be calculated.'));
+  assert.equal((await import('../src/visuals/Visual.jsx')).join({ rows: [] }, { rows: [], lost: true }, []).lost, true, 'a marked share that could not be calculated');
+  // Cards, one for every shop: the value of A could not be calculated, and B has none.
+  const cards = draw('CardNew', { fields: [{ role: 'Rows', label: 'Shop', type: 'string' }, { role: 'Data', label: 'Sales' }], rows: [{ p0: 'A', t0: 'A', p1: null, t1: '…' }, { p0: 'B', t0: 'B', p1: null, t1: '' }] });
+  assert.deepEqual([cards.split('>…<').length, cards.split('>--<').length], [2, 2]);
 });
 
 test('a cell of a matrix that was not loaded says so, a blank one stays blank', () => {

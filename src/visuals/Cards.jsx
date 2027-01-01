@@ -5,7 +5,7 @@ import { alpha, DASH, display, font, lineHeight, pick, pt, radius, resource, sur
 
 const say = (r, i, field, s, blank = '(Blank)', late) => {
   const value = r?.['p' + i];
-  if (value === null || value === undefined) return s.showBlankAs ?? blank;
+  if (value === null || value === undefined) return r?.['t' + i] || (s.showBlankAs ?? blank); // "…" when it could not be calculated
   return typeof value === 'string' || (s.labelDisplayUnits === 1 && s.labelPrecision === undefined) || field?.type === 'dateTime' ? r['t' + i] : display(value, { format: field?.format, units: s.labelDisplayUnits ?? 0, precision: s.labelPrecision, late });
 };
 
