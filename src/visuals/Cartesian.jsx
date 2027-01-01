@@ -61,36 +61,38 @@ function Play({ play, ...props }) {
     </div>);
 }
 
-// Small multiples: one chart per value, in a grid. The charts share their axes: one stands beside the first chart of every row, the other below the last row.
+// Small multiples: one chart per value, in a grid. The charts share their axes: one stands beside the first chart of every row, the other below the last row. A second value axis stands at the end of every row.
 function Multiples({ split, ...props }) {
   const { v, data, area, o, theme } = props;
   const grid = useMemo(() => {
     const fields = data.fields.map((f, i) => i === split ? { ...f, role: 'Tooltips' } : f), order = rows => rows[0]['o' + split] ?? rows[0]['p' + split];
-    const parts = [...Map.groupBy(data.rows.map((r, at) => ({ ...r, at })), r => r['p' + split]).values()].sort((a, b) => compare(order(a), order(b))).map(rows => ({ ...data, rows, fields }));
+    const parts = [...Map.groupBy(data.rows.map((r, at) => ({ ...r, at })), r => r['p' + split]).values()].sort((a, b) => compare(order(a), order(b)) * (v.turned ? -1 : 1)).map(rows => ({ ...data, rows, fields, levels: data.levels?.map(l => ({ ...l, rows: l.rows.filter(r => r['p' + split] === rows[0]['p' + split]) })) }));
     if (!parts.length) return null;
-    const { legend } = build({ ...props, data: { ...data, fields } }), layout = pick(o.smallMultiplesLayout), sub = pick(o.subheader), size = pt(sub.fontSize ?? 10.5);
+    const { legend, categories } = build({ ...props, data: { ...data, fields } }), layout = pick(o.smallMultiplesLayout), sub = pick(o.subheader), size = pt(sub.fontSize ?? 10.5);
     const columns = Math.max(1, Math.min(parts.length, layout.columnCount ?? Math.ceil(Math.sqrt(parts.length)))), rows = Math.ceil(parts.length / columns), shown = Math.max(1, Math.min(rows, layout.rowCount ?? rows)), head = sub.show === false ? 8 : size * lineHeight + 11;
     const inner = { width: legend.width / columns, height: Math.max(50, legend.height / shown - head) }, bare = { ...props, o: { ...o, legend: [{ show: false }] }, area: inner };
-    const ends = parts.map(part => build({ ...bare, data: part }).extent), values = [Math.min(...ends.map(e => e[0])), Math.max(...ends.map(e => e[1]))];
-    const { plot, side } = build({ ...bare, data: parts[0], cell: { values } }), left = plot.left, bottom = plot.bottom + (side ? 13 : 0);
-    return { parts, legend, layout, sub, size, columns, rows, head, values, left, bottom, bare: bare.o, wide: (legend.width - left) / columns, high: Math.max(50 + head, (legend.height - bottom) / shown) };
+    // All charts together tell where the axes end, and whether the lines of a combo chart get an axis of their own (far).
+    const own = far => parts.map(part => build({ ...bare, data: part, far })), alone = own(), [bars, lines] = [0, 1].map(k => alone.flatMap(c => c.spans[k])), far = bars.length && lines.length ? pick(o.valueAxis).secShow ?? apart(bars, lines) : undefined;
+    const charts = far === undefined ? alone : own(far), range = list => [Math.min(...list), Math.max(...list)], second = charts.flatMap(c => c.second), cell = { values: range(charts.flatMap(c => c.extent)), categories, ...(second.length && { second: range(second) }) };
+    const { plot, side } = build({ ...bare, data: parts[0], far, cell }), { left, right } = plot, bottom = plot.bottom + (side ? 13 : 0), wide = (legend.width - left - right - (rows > shown ? 13 : 0)) / columns; // 13: a scroll bar
+    return { parts, legend, layout, sub, size, columns, rows, head, far, cell: { ...cell, right, end: left + wide * columns }, left, bottom, bare: bare.o, wide, high: Math.max(50 + head, (legend.height - bottom) / shown) };
   }, [data, area.width, area.height, v]);
   if (!grid) return null;
-  const { parts, legend, layout, sub, size, columns, rows, head, values, left, bottom, wide, high } = grid;
+  const { parts, legend, layout, sub, size, columns, rows, head, far, cell, left, bottom, wide, high } = grid;
   const lines = layout.gridLineShow === false ? '' : layout.gridLineType ?? 'inner', stroke = `${layout.gridLineWidth ?? 1}px solid ${alpha(layout.gridLineColor ?? '#D1D1D1', layout.gridLineTransparency)}`;
   return (
     <Legend {...legend} o={o} area={area} theme={theme}>
       <div className="scroll" style={{ position: 'relative', width: legend.width, height: legend.height, overflowX: 'hidden' }}>
         {/inner$|inner(H|V)|all/.test(lines) && <>
           {!/Horizontal/.test(lines) && Array.from({ length: columns - 1 }, (_, i) => <div key={'v' + i} style={{ position: 'absolute', left: left + wide * (i + 1), top: 0, height: high * rows, borderLeft: stroke }} />)}
-          {!/Vertical/.test(lines) && Array.from({ length: rows - 1 }, (_, i) => <div key={'h' + i} style={{ position: 'absolute', top: high * (i + 1), left, right: 0, borderTop: stroke }} />)}
+          {!/Vertical/.test(lines) && Array.from({ length: rows - 1 }, (_, i) => <div key={'h' + i} style={{ position: 'absolute', top: high * (i + 1), left, width: wide * columns, borderTop: stroke }} />)}
         </>}
         {parts.map((part, n) => {
           const first = n % columns === 0, last = n + columns >= parts.length, width = wide + (first ? left : 0), x = first ? 0 : left + wide * (n % columns), y = high * Math.floor(n / columns);
           return (
             <div key={n} style={{ position: 'absolute', left: x, top: y, width, height: high + (last ? bottom : 0) }}>
               <div style={{ position: 'absolute', top: 5, left: (first ? left : 0) + wide * 0.1, right: 2, height: head - 5, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', fontSize: size, lineHeight: `${size * lineHeight}px`, fontFamily: font(sub.fontFamily), fontWeight: sub.bold ? 700 : undefined, fontStyle: sub.italic ? 'italic' : undefined, color: sub.fontColor, textAlign: sub.alignment }}>{sub.show !== false && (part.rows[0]['t' + split] || '(Blank)')}</div>
-              <div style={{ position: 'absolute', top: head, left: 0 }}><Plot {...props} o={grid.bare} data={part} name={v.id + n} area={{ width, height: high - head + (last ? bottom : 0) }} cell={{ values, left: first ? left : 0, bottom: last ? bottom : 0, first, last, pad: wide * 0.1 }} /></div>
+              <div style={{ position: 'absolute', top: head, left: 0 }}><Plot {...props} o={grid.bare} data={part} name={v.id + n} area={{ width, height: high - head + (last ? bottom : 0) }} far={far} cell={{ ...cell, left: first ? left : 0, bottom: last ? bottom : 0, first, last, pad: wide * 0.1 }} /></div>
             </div>);
         })}
       </div>
@@ -98,13 +100,13 @@ function Multiples({ split, ...props }) {
 }
 
 function Plot(props) {
-  const { v, o, area, theme, ui } = props;
+  const { v, o, area, theme, ui, cell } = props;
   const [view, setView] = useState({}); // the part of an axis between the handles of its zoom slider: { value: [from, to], category: [from, to] }, as shares
   const chart = useMemo(() => build(props, view), [props.data, area.width, area.height, v, view]);
   const { width, height, plot, legend, foot, side, slide } = chart; // foot and side: the room of an axis that stays in place while the bars scroll
   const id = (props.name ?? v.id).replace(/\W/g, ''), seen = side ? legend.width - side.left - side.right : legend.width, whole = side ? width - side.left - side.right : width;
   const on = i => ui.isOn(i) ? undefined : 0.4;
-  const strip = where => side?.[where] > 0 && <svg width={side[where]} height={height} viewBox={`${where === 'left' ? 0 : width - side.right} 0 ${side[where]} ${height}`} aria-hidden style={{ display: 'block', flex: 'none' }}>{chart.texts.filter(t => t.side === where).map((t, i) => <Text key={i} {...t} />)}</svg>;
+  const strip = (where, room = side?.[where], from = where === 'left' ? 0 : width - side?.right, style) => room > 0 && <svg width={room} height={height} viewBox={`${from} 0 ${room} ${height}`} aria-hidden style={{ display: 'block', flex: 'none', ...style }}>{chart.texts.filter(t => t.side === where).map((t, i) => <Text key={i} {...t} />)}</svg>;
   return (
     <Legend {...legend} o={o} area={area} theme={theme}>
       <div style={{ position: 'relative', width: legend.width, height: legend.height, ...(side && { display: 'flex' }) }}>{strip('left')}<div className={whole > seen || height > chart.tall ? 'scroll' : ''} style={{ width: seen, height: chart.tall - foot, clipPath: chart.hide ? `inset(0 0 ${chart.hide}px 0)` : undefined }}>
@@ -127,10 +129,10 @@ function Plot(props) {
             : <path key={i} d={p.d} transform={`translate(${p.x},${p.y})${p.turn ? ` rotate(${p.turn})` : ''}`} fill={p.color} stroke={p.stroke} strokeWidth={p.strokeWidth} opacity={on(p.i)} data-i={p.i} data-m={p.m} />)}</g>
           {chart.errors.map((e, i) => <g key={i} style={{ pointerEvents: 'none' }} clipPath={`url(#c${id})`}>{e.dots.map((d, j) => <path key={j} {...d} />)}{e.bar && <rect {...e.bar} />}{e.dots.map((d, j) => <path key={j} {...d} stroke="none" />)}</g>)}
           {chart.references.filter(r => r.front).map((r, i) => <Reference key={i} {...r} clip={`url(#c${id})`} />)}
-          {chart.texts.filter(t => !(foot && t.foot) && !(side && t.side)).map((t, i) => <Text key={i} {...t} bold={t.bold || t.of?.some(({ i }) => ui.isPicked(i))} />)}
+          {chart.texts.filter(t => !(foot && t.foot) && !(side && t.side) && !(cell && t.side === 'right')).map((t, i) => <Text key={i} {...t} bold={t.bold || t.of?.some(({ i }) => ui.isPicked(i))} />)}
           {chart.references.map((r, i) => r.label && <Text key={i} {...r.label} />)}
         </svg>
-      </div>{strip('right')}{foot > 0 && <svg width={width} height={foot} viewBox={`0 ${height - foot} ${width} ${foot}`} aria-hidden style={{ display: 'block' }}>{chart.texts.filter(t => t.foot).map((t, i) => <Text key={i} {...t} />)}</svg>}
+      </div>{cell ? cell.first && strip('right', cell.right, cell.end, { position: 'absolute', left: cell.end, top: 0, overflow: 'visible' }) : strip('right')}{foot > 0 && <svg width={width} height={foot} viewBox={`0 ${height - foot} ${width} ${foot}`} aria-hidden style={{ display: 'block' }}>{chart.texts.filter(t => t.foot).map((t, i) => <Text key={i} {...t} />)}</svg>}
         {slide.map(s => <Slider key={s.of} {...s} part={view[s.of] ?? [0, 1]} label={s.of === 'value' ? 'values' : 'categories'} onChange={part => setView(now => ({ ...now, [s.of]: part }))} />)}
         {chart.scale && <Scale {...chart.scale} />}</div>
     </Legend>);
@@ -176,8 +178,8 @@ const SYMBOLS = { circle: symbolCircle, square: symbolSquare, diamond: symbolDia
 export const mark = (shape, r) => shape === 'longDash' || shape === 'shortDash' ? { d: `M${-r * (shape === 'longDash' ? 1 : 0.5)},${-r / 4}h${r * (shape === 'longDash' ? 2 : 1)}v${r / 2}h${-r * (shape === 'longDash' ? 2 : 1)}z` }
   : { d: symbol(SYMBOLS[shape] ?? symbolCircle, shape === 'square' ? 4 * r * r : shape === 'diamond' ? (r * 1.25 / 0.62625) ** 2 : Math.PI * r * r)(), turn: shape === 'x' ? 45 : 0 };
 
-// view: the parts of the axes that the zoom sliders leave. cell: the place of a small multiple, whose axes belong to the whole grid.
-function build({ v, o, raw, data, theme, area, report, cell }, view = {}) {
+// view: the parts of the axes that the zoom sliders leave. cell: the place of a small multiple, whose axes belong to the whole grid. far: the lines of this combo chart have their own axis, or not.
+function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   const type = v.type, { fields } = data, all = data.all ?? data.rows; // all: with the other steps of a play axis, which share the axes and the colours
   const flat = /bar/i.test(type) && !/column/i.test(type), scatter = type === 'scatterChart', waterfall = type === 'waterfallChart', ribbon = type === 'ribbonChart';
   const percent = /^hundred/.test(type), areas = /area/i.test(type), hasLines = /line|area/i.test(type), combo = /combo/i.test(type), hasBars = !scatter && (!hasLines || combo);
@@ -218,9 +220,12 @@ function build({ v, o, raw, data, theme, area, report, cell }, view = {}) {
     const by = (a, b) => a === b ? 0 : a === null || a < b ? -1 : 1;
     groups.sort((a, b) => by(total(a), total(b)) * (v.sorted.descending ? -1 : 1) || by(name(a), name(b)));
   }
+  // All small multiples have the same categories. One that this chart has no value for is an empty place: a group without the number of a row (i).
+  if (cell?.categories && !scatter) { const own = new Map(groups.map(g => [keyOf(g[0].r), g])); groups = cell.categories.map(r => own.get(keyOf(r)) ?? [{ r: Object.fromEntries(categories.flatMap(c => ['p', 't', 'o'].map(k => [k + c, r[k + c]]))) }]); }
+  const empty = g => g[0].i === undefined;
   // The lines of a combo chart come as rows of their own when the columns have a legend.
   const lineRows = combo && wholes, lineRow = g => { const r = wholes.get(keyOf(g[0].r)); return r && { r, i: g[0].i }; };
-  const cellOf = (g, s) => lineRows?.size && s.line ? lineRow(g) : g.find(({ r }) => s.key === undefined || s.line && combo || r['p' + legendField] === s.key);
+  const cellOf = (g, s) => empty(g) ? undefined : lineRows?.size && s.line ? lineRow(g) : g.find(({ r }) => s.key === undefined || s.line && combo || r['p' + legendField] === s.key);
   const single = categories.length === 1 ? categories[0] : -1, isDate = fields[single]?.type === 'dateTime';
   const position = r => isDate ? Date.parse(r['p' + single]) : r['p' + single];
   const scalar = !scatter && !waterfall && !ribbon && single >= 0 && NUMBER.has(fields[single].type) && (cat.axisType ?? 'Scalar') === 'Scalar' && groups.length > 0 && groups.every(g => Number.isFinite(position(g[0].r)));
@@ -268,7 +273,7 @@ function build({ v, o, raw, data, theme, area, report, cell }, view = {}) {
     let base = 0;
     for (const s of lineSeries) {
       const x = cellOf(g, s), value = x?.r['p' + s.m], track = tracks[s.k] ??= [];
-      if (stacked && areas) { const from = base; base += (value ?? 0) / share; track.push({ at, i: x?.i ?? g[0].i, r: x?.r, from, y: base, value }); }
+      if (stacked && areas && !empty(g)) { const from = base; base += (value ?? 0) / share; track.push({ at, i: x?.i ?? g[0].i, r: x?.r, from, y: base, value }); }
       else track.push({ at, i: x?.i ?? g[0].i, r: x?.r, from: 0, y: typeof value === 'number' ? value : null, value });
     }
   });
@@ -286,8 +291,9 @@ function build({ v, o, raw, data, theme, area, report, cell }, view = {}) {
   };
   const errorSets = series.map(s => [s, errorsOf(s)]).filter(([, e]) => e);
   // A second axis: for all lines of a combo chart, or for the measures that a line chart has on it.
-  const sec = combo ? val : pick(o.y2Axis), secondary = combo ? lineSeries.length > 0 && barSeries.length > 0 && (val.secShow ?? apart(bars.flatMap(b => [0, b.from, b.to]), lineSeries.flatMap(s => (tracks[s.k] ?? []).map(t => t.y)))) : hasLines && !stacked && role('Y2').length > 0 && role('Y').length > 0;
-  const onSecond = s => secondary && s.line && (combo || s.other === true), firstLines = lineSeries.filter(s => !onSecond(s)), secondLines = lineSeries.filter(onSecond), valuesOf = list => list.flatMap(s => (tracks[s.k] ?? []).map(t => t.y));
+  const valuesOf = list => list.flatMap(s => (tracks[s.k] ?? []).map(t => t.y)), spans = combo ? [bars.flatMap(b => [0, b.from, b.to]), valuesOf(lineSeries)] : [[], []];
+  const sec = combo ? val : pick(o.y2Axis), secondary = combo ? far ?? (lineSeries.length > 0 && barSeries.length > 0 && (val.secShow ?? apart(...spans))) : hasLines && !stacked && role('Y2').length > 0 && role('Y').length > 0;
+  const onSecond = s => secondary && s.line && (combo || s.other === true), firstLines = lineSeries.filter(s => !onSecond(s)), secondLines = lineSeries.filter(onSecond);
   // A forecast goes on after the last point of its line.
   const ahead = scalar && !stacked && !cell ? lineSeries.flatMap(s => {
     const f = pick(raw.forecast?.map(({ id, ...e }) => e), undefined, { col: s.m, row: s.sample, data }), set = f.show === true && f.transform, track = tracks[s.k] ?? [], end = track.at(-1);
@@ -301,7 +307,7 @@ function build({ v, o, raw, data, theme, area, report, cell }, view = {}) {
     : [...(hasBars ? [log ? 1 : 0] : []), ...bars.flatMap(b => [b.from, b.to, ...(b.lit === undefined ? [] : [b.upTo])]), ...valuesOf(firstLines), ...(areas && stacked ? [0] : []), ...ahead.filter(a => !onSecond(a.s)).flatMap(a => a.list.flatMap(p => [p.low, p.high]))];
   for (const [s, e] of errorSets) for (const b of [...bars.filter(b => b.s === s), ...(tracks[s.k] ?? [])]) { const z = b.r && e.bounds(b.r, b.value); if (z) numbers.push(...z); }
   const valueAxis = cell?.values ? [...cell.values] : domain(numbers, val.start, val.end, { log, whole: percent ? [0, 1] : null, flat: hasLines && !hasBars && !stacked }), extent = [...valueAxis];
-  const lineValues = valuesOf(secondLines);
+  const lineValues = cell?.second ?? valuesOf(secondLines);
   const secondAxis = secondary ? domain(lineValues, sec.secStart, sec.secEnd, {}) : null;
   const xIndex = scatter ? role('X')[0] : -1, xLog = scatter && cat.logAxisScale === true;
   // Texts on the horizontal axis of a scatter chart stand side by side like the names of columns.
@@ -427,7 +433,7 @@ function build({ v, o, raw, data, theme, area, report, cell }, view = {}) {
       }
       if (showSec) { const { ticks, say } = second(tall); plot.right = Math.max(...ticks.map(t => textWidth(say(t), secSize, valFont)), 0) + 11 + (secTitle ? secTitleSize * lineHeight + 4 : 0); }
       const label = pick(o.seriesLabels);
-      if (!scatter) plot.right += Math.min(width * 0.3, Math.max(0, ...lineSeries.filter(s => named_(s).show === true).map(s => textWidth(s.name, pt(label.textSize ?? label.fontSize ?? 9), font(label.fontFamily)) + (label.enableBackground ? 21.5 : 20))));
+      if (!scatter && !cell) plot.right += Math.min(width * 0.3, Math.max(0, ...lineSeries.filter(s => named_(s).show === true).map(s => textWidth(s.name, pt(label.textSize ?? label.fontSize ?? 9), font(label.fontFamily)) + (label.enableBackground ? 21.5 : 20))));
       if (cell?.last !== undefined) { plot.left = cell.left + cell.pad; plot.right = cell.pad / 2; }
       if (sliders.value) plot.left += 15.5;
       if (pad && showCat && !cell) { const { ticks, say } = across_(width - plot.left - plot.right - 2 * pad); if (ticks.length) { const [a, b] = across, half = t => textWidth(say(t), catSize, catFont) / 2; plot.right = Math.max(plot.right, half(ticks.at(-1)) - pad + 1.5); plot.left = Math.max(plot.left, half(ticks[0]) - pad + 5.5 - (ticks[0] - a) / (b - a || 1) * (width - plot.left - plot.right - 2 * pad)); } }
@@ -531,7 +537,7 @@ function build({ v, o, raw, data, theme, area, report, cell }, view = {}) {
     sliders.value && (flat ? { of: 'value', x: plot.left, y: height0() - 6.5, length: plot.width } : { of: 'value', x: 8, y: plot.top, length: plot.height, upright: true }),
     sliders.category && (flat ? { of: 'category', x: 8, y: plot.top, length: room.height - plot.top - plot.bottom, upright: true } : { of: 'category', x: plot.left + pad, y: height0() - 6.5 - (graded && !onTop ? 42 : 0), length: (side ? room.width - side.left - side.right : plot.width) - 2 * pad }),
   ].filter(Boolean);
-  const chart = { extent, side, slide, tall, hulls: [], width, height, foot, hide: fixed_ ? step * 0.25 : 0, plot, legend: { ...room, items, title: title_, show: showLegend }, grid: [], bars: [], areas: [], lines: [], points: [], errors: [], texts: [], references: [], cut: scatter && pick(o.bubbles).preventOverflow !== true, clip: scalar || scatter || log || val.start !== undefined || val.end !== undefined || !!view.value };
+  const chart = { extent, spans, second: lineValues, categories: groups.map(g => g[0].r), side, slide, tall, hulls: [], width, height, foot, hide: fixed_ ? step * 0.25 : 0, plot, legend: { ...room, items, title: title_, show: showLegend }, grid: [], bars: [], areas: [], lines: [], points: [], errors: [], texts: [], references: [], cut: scatter && pick(o.bubbles).preventOverflow !== true, clip: scalar || scatter || log || val.start !== undefined || val.end !== undefined || !!view.value };
   if (graded) { const size = pt(l_.fontSize ?? 9), format = scale_.format ?? fields[measures[0]]?.format, say = n => display(n, { format, units: unitOf([0, graded.high / 5, graded.high]).unit, precision: /%/.test(format ?? '') ? undefined : 2 }); chart.scale = { y: onTop ? 0 : room.height - (scale_.$scale.length > 2 ? 39 : 24), low: say(graded.low), middle: scale_.$scale.length > 2 && say(scale_.$scale[1].at ?? (graded.low + graded.high) / 2), high: say(graded.high), colors: scale_.$scale.map(s => s.color), size, family: font(l_.fontFamily), color: l_.labelColor ?? SOFT }; }
   const box = (from, to, at, w) => { const [a, b] = [yScale(from), yScale(to)].sort((x, y) => x - y); const long = from === to ? 0 : waterfall ? b - a : Math.max(1, b - a), start = b - a < 1 && (flat ? to < from : to >= from) ? b - long : a; // a value too small to see is still one pixel
     return flat ? { x: start, y: at, width: long, height: w } : { x: at, y: start, width: w, height: long }; };
@@ -626,7 +632,7 @@ function build({ v, o, raw, data, theme, area, report, cell }, view = {}) {
   }
   // Series by series: the first one keeps its labels where two would touch.
   for (const s of barSeries) { const mine = drawn.filter(d => d[0].s === s), chosen = tellingOf(s, groups.map((_, at) => mine.find(d => d[0].at === at)?.[0].value)); for (const d of mine) if (!chosen || chosen.has(d[0].at)) barLabel(...d); }
-  if (stackTotals) for (const t of tops) {
+  if (stackTotals) for (const t of tops) if (t.i !== undefined) {
     const size = pt(totals.fontSize ?? 9), text = totalText(t.total), end = yScale(t.total < 0 ? t.down : t.up);
     chart.texts.push({ text, size, family: font(totals.fontFamily), color: totals.color ?? SOFT, bold: totals.bold, ...(flat ? { x: end + 8, y: centre(t.at), anchor: 'start' } : { x: centre(t.at), y: end - 8 - size * 0.5, anchor: 'middle' }) });
   }
@@ -644,17 +650,18 @@ function build({ v, o, raw, data, theme, area, report, cell }, view = {}) {
   const ends = [], shaded = areas || pick(raw.lineStyles).areaShow === true; // Desktop ignores an area that is set for one line only
   for (const s of lineSeries) {
     const style = pick(raw.lineStyles, undefined, { col: s.m, row: s.sample, data }), scale = onSecond(s) ? y2Scale : yScale, track = tracks[s.k] ?? [];
+    const way = scalar ? track.filter(p => !empty(groups[p.at])) : track; // on an axis of dates or numbers a line goes straight over an empty place, as in Desktop
     const chosen = tellingOf(s, track.map(p => p.y));
     const curve = { smooth: curveMonotoneX, step: { stepBefore: curveStepBefore, stepAfter: curveStepAfter }[style.stepInterpolation ?? style.interpolationStep] ?? curveStep }[style.lineChartType] ?? (style.interpolation === 'smooth' ? curveMonotoneX : curveLinear);
     const x = p => centre(p.at), defined = p => p.y !== null;
     const strong = style.strokeWidth ?? 3, colour = style.strokeColor && style.strokeShow === undefined ? s.color : s.color;
     if (shaded && (areas || style.areaShow !== false)) {
       const base = scale(Math.max(0, scale.domain()[0]));
-      chart.areas.push({ color: alpha(pick(raw.areaStyles ?? [], undefined, { col: s.m }).fill ?? s.color, style.areaTransparency ?? styleOf(s).transparency ?? 60), d: areaShape().defined(defined).x(x).y0(p => stacked ? scale(p.from) : base).y1(p => scale(p.y)).curve(curve)(track) });
+      chart.areas.push({ color: alpha(pick(raw.areaStyles ?? [], undefined, { col: s.m }).fill ?? s.color, style.areaTransparency ?? styleOf(s).transparency ?? 60), d: areaShape().defined(defined).x(x).y0(p => stacked ? scale(p.from) : base).y1(p => scale(p.y)).curve(curve)(way) });
     }
-    if (strong > 0) chart.lines.push({ d: lineShape().defined(defined).x(x).y(p => scale(p.y)).curve(curve)(track), color: alpha(colour, style.transparency), width: strong, dash: DASH[style.lineStyle], round: style.lineStyle === 'dotted' });
-    for (const p of track) if (p.y !== null) {
-      const m = pick(raw.lineStyles, undefined, { col: s.m, row: p.r, data }), lone = track.length === 1 || (track[p.at - 1]?.y == null && track[p.at + 1]?.y == null);
+    if (strong > 0) chart.lines.push({ d: lineShape().defined(defined).x(x).y(p => scale(p.y)).curve(curve)(way), color: alpha(colour, style.transparency), width: strong, dash: DASH[style.lineStyle], round: style.lineStyle === 'dotted' });
+    for (const [n, p] of way.entries()) if (p.y !== null) {
+      const m = pick(raw.lineStyles, undefined, { col: s.m, row: p.r, data }), lone = way[n - 1]?.y == null && way[n + 1]?.y == null;
       const marked = (m.showMarker === true || (lone && strong > 0)) && m.markerSize !== 0, r = marked ? (pt(m.markerSize ?? 5) + 1) / 2 : 0;
       const shape = m.markerShape ?? 'circle';
       if (marked) chart.points.push({ x: x(p), y: scale(p.y), i: p.i, m: s.m, r, shape, ...(shape !== 'circle' && mark(shape, r)), color: m.markerColor ?? styleOf(s, p.r).fill ?? s.color, ...(m.markerBorderShow && { stroke: m.markerBorderColor ?? '#ffffff', strokeWidth: m.markerBorderWidth ?? 1 }) });
@@ -662,7 +669,7 @@ function build({ v, o, raw, data, theme, area, report, cell }, view = {}) {
       if (l.show === true && l.showSeries !== false && (p.value ?? '') !== '' && (!chosen || chosen.has(p.at))) {
         const size = pt(l.fontSize ?? 9), parts = partsOf(l, labelText(l, p.value, p.r, s.m, { second: onSecond(s) }), percent ? p.y - p.from : undefined), many = l.labelContentLayout === 'MultiLine', more = (many ? parts.length - 1 : 0) * size * lineHeight, family = font(l.fontFamily), wide = many ? Math.max(...parts.map(q => textWidth(q.text, size, family))) : textWidth(parts.map(q => q.text).join('  '), size, family), across = Math.max(wide / 2 + 1, Math.min(width - wide / 2 - 1, x(p)));
         const high = combo ? size * lineHeight + 2 : size, above = [across, scale(p.y) - 8 - r - high / 2 - more], below = [across, scale(p.y) + 8 + r + high / 2], // in a combo chart a label has a box of its own
-          places = l.labelPosition === 'Under' ? [below] : l.labelPosition === 'Above' || scalar && densityOf(s) === 100 ? [above] : isLow(track[p.at - 1]?.y, p.y, track[p.at + 1]?.y) ? [below, above] : [above, below];
+          places = l.labelPosition === 'Under' ? [below] : l.labelPosition === 'Above' || scalar && densityOf(s) === 100 ? [above] : isLow(way[n - 1]?.y, p.y, way[n + 1]?.y) ? [below, above] : [above, below];
         if (parts.length) put(places, wide, high, { ...(many ? { lines: parts } : { parts }), size, family, color: l.color ?? SOFT, bold: l.bold, boxed: combo, background: l.enableBackground !== false && (l.backgroundColor || combo) ? alpha(l.backgroundColor ?? '#ffffff', l.backgroundTransparency ?? (combo ? 30 : 90)) : undefined }, l.labelPosition === 'Above' ? {} : { top: plot.top - 0.7, bottom: startY });
       }
     }
@@ -771,16 +778,16 @@ function build({ v, o, raw, data, theme, area, report, cell }, view = {}) {
   const gridline = (axis, at, upright) => axis.gridlineShow !== false && chart.grid.unshift({ ...(upright ? { x1: at, x2: at, y1: plot.top, y2: startY } : { x1: plot.left, x2: endX, y1: at, y2: at }), stroke: alpha(axis.gridlineColor ?? '#E6E6E6', axis.gridlineTransparency), strokeWidth: axis.gridlineThickness ?? 1, strokeDasharray: DASH[axis.gridlineStyle] });
   const valText = { size: valSize, family: valFont, color: val.labelColor ?? SOFT, bold: val.bold, italic: val.italic }, catText = { size: catSize, family: catFont, color: cat.labelColor ?? SOFT, bold: cat.bold, italic: cat.italic };
   // In a grid of small multiples only the outer charts write down the axes.
-  const placed = cell?.last !== undefined, tellVal = showVal && (!placed || (flat ? cell.last : cell.first)), tellCat = showCat && (!placed || (flat ? cell.first : cell.last)), zoomed = sliders.value && !flat ? 15.5 : 0;
+  const placed = cell?.last !== undefined, edge = placed ? cell.end : endX, tellVal = showVal && (!placed || (flat ? cell.last : cell.first)), tellCat = showCat && (!placed || (flat ? cell.first : cell.last)), zoomed = sliders.value && !flat ? 15.5 : 0;
   const valueTicks = flat ? ticksOf(yScale, sideward(plot.width), log) : ticksOf(yScale, upward(plot.height), log), sayValue = axisText(valueTicks, yUnits, log);
   if (showVal) for (const t of valueTicks) {
     gridline(val, yScale(t), flat);
-    if (tellVal) chart.texts.push(flat ? { ...valText, x: yScale(t), y: startY + 7 + valSize * 0.4, anchor: 'middle', text: sayValue(t), foot: true } : { ...valText, x: right ? endX + 10 : placed ? cell.left - 10 : plot.left - 10, y: yScale(t), anchor: right ? 'start' : 'end', text: sayValue(t), side: right ? 'right' : 'left' });
+    if (tellVal) chart.texts.push(flat ? { ...valText, x: yScale(t), y: startY + 7 + valSize * 0.4, anchor: 'middle', text: sayValue(t), foot: true } : { ...valText, x: right ? edge + 10 : placed ? cell.left - 10 : plot.left - 10, y: yScale(t), anchor: right ? 'start' : 'end', text: sayValue(t), side: right ? 'right' : 'left' });
   }
   if (showSec) {
     const { ticks, say } = second(plot.height), look = { ...valText, size: secSize, color: sec.secLabelColor ?? SOFT, side: 'right' };
-    for (const t of ticks) chart.texts.push({ ...look, x: endX + 10, y: y2Scale(t), text: say(t) });
-    if (secTitle) chart.texts.push({ text: secTitle, size: secTitleSize, family: font(sec.secTitleFontFamily), color: sec.secTitleColor ?? INK, bold: sec.secTitleBold, italic: sec.secTitleItalic, anchor: 'middle', turn: -90, x: endX + 10 + Math.max(0, ...ticks.map(t => textWidth(say(t), secSize, valFont))) + 6 + secTitleSize / 2, y: plot.top + plot.height / 2, side: 'right' });
+    for (const t of ticks) chart.texts.push({ ...look, x: edge + 10, y: y2Scale(t), text: say(t) });
+    if (secTitle) chart.texts.push({ text: secTitle, size: secTitleSize, family: font(sec.secTitleFontFamily), color: sec.secTitleColor ?? INK, bold: sec.secTitleBold, italic: sec.secTitleItalic, anchor: 'middle', turn: -90, x: edge + 10 + Math.max(0, ...ticks.map(t => textWidth(say(t), secSize, valFont))) + 6 + secTitleSize / 2, y: plot.top + plot.height / 2, side: 'right' });
   }
   if (xScale) {
     const { ticks, say } = across_((flat ? plot.height : plot.width) - 2 * pad);

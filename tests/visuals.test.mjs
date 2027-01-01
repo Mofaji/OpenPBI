@@ -333,3 +333,61 @@ test('cards and buttons stand as in Desktop', () => {
   ]) assert.deepEqual(stand('ButtonSlicer', { orientation, columnCount, rowCount, maxTiles }, 12), drawn, `buttons, ${[orientation, columnCount, rowCount, maxTiles]}`);
   assert.deepEqual(stand('ButtonSlicer', { maxTiles: 3, columnCount: 5, rowCount: 1, cellPadding: 4 }, 4), [4, 1, ''], 'fewer buttons than places fill the space');
 });
+
+test('the panels of small multiples share their categories', () => {
+  const people = ['Ana', 'Ben', 'Cleo'], years = [2019, 2020, 2021, 2022], missing = ['Ana 2020', 'Cleo 2021'], axes = { text: ['string', y => 'Y' + y], number: ['int64', y => y], date: ['dateTime', y => `${y}-01-01T00:00:00.000Z`] };
+  // One panel below the other, so that the same year has to stand at the same x in all of them. The rows come as from the server: year after year.
+  const chart = (type, axis, more = {}, v) => {
+    const [kind, value] = axes[axis], rows = years.flatMap((y, n) => people.map((name, k) => ({ p0: value(y), t0: String(y), ...(axis === 'text' && { o0: y }), p1: name, t1: name, p2: 10 * (n + 1) + k, t2: 'n', is: `${name} ${y}` }))).filter(r => !missing.includes(r.is));
+    const html = draw('Cartesian', { fields: [{ role: 'Category', label: 'Year', type: kind }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Y', label: 'Sales' }], rows }, { area: { width: 320, height: 600 }, v: { type, ...v }, o: { smallMultiplesLayout: [{ columnCount: 1 }], ...more } });
+    return { html, rows, panels: html.split('<svg').slice(1) };
+  };
+  const near = list => [...new Set(list.map(Math.round))];
+  for (const axis of ['text', 'number', 'date']) {
+    const { html, rows } = chart('columnChart', axis), at = {};
+    for (const [, x, w, i] of html.matchAll(/<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="[\d.]+"[^>]*data-i="(\d+)"/g)) (at[rows[i].is.slice(-4)] ??= []).push(+x + w / 2);
+    const places = years.map(y => near(at[y])), steps = places.flat().slice(1).map((x, n) => x - places.flat()[n]);
+    assert.deepEqual([places.map(p => p.length), Math.max(...steps) - Math.min(...steps) <= 1, Math.min(...steps) > 20, years.map(y => at[y].length)], [[1, 1, 1, 1], true, true, [3, 2, 2, 3]], `columns, ${axis}: ${JSON.stringify(at)}`);
+    // A line has a gap between two names, and a point that stands alone is a dot. On an axis of numbers or dates it goes straight on.
+    const lines = chart('lineChart', axis).panels.map(svg => ({ d: /<path d="([^"]*)" fill="none"/.exec(svg)[1], dots: svg.split('<circle').length - 1, hover: [...svg.matchAll(/<rect[^>]*fill="transparent"([^>]*)>/g)].map(m => m[1].includes('data-i=')) })), x = d => [...d.matchAll(/[ML]([\d.]+),/g)].map(m => Math.round(m[1])), all = x(lines[1].d);
+    assert.deepEqual(lines.map(l => [x(l.d).map(v => all.indexOf(v)), l.d.split('M').length - 1, l.dots]), axis === 'text' ? [[[0, 2, 3], 2, 1], [[0, 1, 2, 3], 1, 0], [[0, 1, 3], 2, 1]] : [[[0, 2, 3], 1, 0], [[0, 1, 2, 3], 1, 0], [[0, 1, 3], 1, 0]], `lines, ${axis}: ${JSON.stringify(lines)}`);
+    assert.deepEqual(lines.map(l => l.hover), [[true, false, true, true], [true, true, true, true], [true, true, false, true]], 'an empty place tells nothing');
+  }
+  // A report can turn the panels round.
+  const order = html => [...html.matchAll(/>(Ana|Ben|Cleo)</g)].map(m => m[1]);
+  assert.deepEqual([{}, { turned: true }].map(v => order(chart('columnChart', 'text', {}, v).html)), [people, people.toReversed()]);
+  // Names below the last panel: all of them, also the one it has no value for.
+  assert.deepEqual([...chart('columnChart', 'text').panels[2].matchAll(/>(20\d\d)</g)].map(m => +m[1]), years);
+});
+
+test('in small multiples a line can be read against the axis of its row, also against a second one', () => {
+  const names = ['Ana', 'Ben', 'Cleo'], fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Y', label: 'Sales' }, { role: 'Y2', label: 'Share' }];
+  const read = (type, share, columnCount, more) => {
+    const rows = [1, 2, 3].flatMap(m => names.map((n, k) => ({ p0: 'M' + m, t0: 'M' + m, o0: m, p1: n, t1: n, p2: 10 * m + k, t2: 's', p3: share(m, k), t3: 's' })));
+    const html = draw('Cartesian', { fields, rows }, { area: { width: 600, height: 500 }, v: { type }, o: { smallMultiplesLayout: [{ columnCount }], ...more } }), parts = html.split(/position:absolute;left:([\d.]+)(?:px)?;top:[\d.]+(?:px)?;width:([\d.]+)px;height:[\d.]+px"><div/);
+    const panels = names.map((_, n) => parts.slice(3 * n + 1, 3 * n + 4)).map(([left, width, svg]) => ({ ends: +left + +width, lines: [...svg.matchAll(/<path d="([^"]*)" fill="none"/g)].map(m => [...m[1].matchAll(/,([\d.]+)/g)].map(y => +y[1])),
+      axes: ['end', 'start'].map(side => [...svg.matchAll(/<text x="([-\d.]+)" y="([-\d.]+)" font-size="([\d.]+)"[^>]*text-anchor="(\w+)"[^>]*>([\d.]+)</g)].filter(m => m[4] === side).map(m => ({ x: +left + +m[1], y: m[2] - 0.35 * m[3], value: +m[5] }))) }));
+    const rowsOf = Object.values(Object.groupBy(panels, (_, n) => Math.floor(n / columnCount))), second = rowsOf.map(row => row.flatMap(p => p.axes[1]));
+    for (const [r, row] of rowsOf.entries()) {
+      const axis = second[r].length ? second[r] : row.flatMap(p => p.axes[0]), [a, b] = [axis[0], axis.at(-1)];
+      for (const [k, p] of row.entries()) assert.deepEqual(p.lines.at(-1).map(y => Math.round(100 * (a.value + (y - a.y) / (b.y - a.y) * (b.value - a.value))) / 100), [1, 2, 3].map(m => share(m, r * columnCount + k)), `${type}, ${names[r * columnCount + k]} of ${columnCount} in a row`);
+      assert.ok(new Set(second[r].map(t => t.value)).size === second[r].length && second[r].every(t => t.x > Math.max(...panels.map(p => p.ends)) && t.x < 600 - 12), `the numbers of the second axis stand once at the end of the row: ${JSON.stringify(second[r])}`);
+    }
+    assert.equal(new Set(second.map(list => list.map(t => t.value).join())).size, 1, 'the same numbers in every row');
+    return second.map(list => list.length > 0);
+  };
+  const far = (m, k) => (k ? 1 : 3) * m / 10, near = (m, k) => (k ? 10 : 1) * m; // Ana's numbers alone are far from her columns, those of all together are not
+  for (const type of ['lineClusteredColumnComboChart', 'lineChart']) assert.deepEqual([1, 2, 3].map(n => read(type, far, n)), [[true, true, true], [true, true], [true]]);
+  assert.deepEqual([1, 2, 3].map(n => read('lineClusteredColumnComboChart', near, n)), [[false, false, false], [false, false], [false]]);
+  assert.deepEqual(read('lineClusteredColumnComboChart', near, 2, { valueAxis: [{ secShow: true }] }), [true, true]);
+});
+
+test('a stack in small multiples has no total where it has no value, and a combo chart has its own line in every panel', () => {
+  const names = ['Ana', 'Ben'], fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Series', label: 'Kind', type: 'string' }, { role: 'Y', label: 'Sales' }, { role: 'Y2', label: 'Goal' }], row = (m, n, k, v) => ({ p0: 'M' + m, t0: 'M' + m, o0: m, p1: n, t1: n, ...(k && { p2: k, t2: k }), p3: v, t3: String(v), p4: v * 2, t4: String(v * 2) });
+  const rows = [1, 2, 3].flatMap(m => names.flatMap((n, k) => m === 2 && !k ? [] : ['New', 'Old'].map(kind => row(m, n, kind, 10 + 10 * k)))), levels = [{ open: [0, 1], rows: [1, 2, 3].flatMap(m => names.flatMap((n, k) => m === 2 && !k ? [] : [row(m, n, null, 20 + 20 * k)])) }];
+  const of = (type, more, used = fields) => draw('Cartesian', { fields: used, rows, levels }, { area: { width: 320, height: 400 }, v: { type }, o: { smallMultiplesLayout: [{ columnCount: 1 }], ...more } }).split('<svg').slice(1);
+  assert.deepEqual(of('columnChart', { totals: [{ show: true }], valueAxis: [{ show: false }] }, fields.slice(0, 4)).map(svg => [...svg.matchAll(/>(\d+)</g)].map(m => +m[1])), [[20, 20], [40, 40, 40]]);
+  const lines = of('lineStackedColumnComboChart', { valueAxis: [{ secShow: false }] }).map(svg => near(svg)), [[, high], [, higher]] = lines;
+  function near(svg) { const [, d] = /<path d="([^"]*)" fill="none"/.exec(svg); return [d.split('M').length - 1, ...new Set([...d.matchAll(/,([\d.]+)/g)].map(m => Math.round(m[1])))]; }
+  assert.deepEqual([lines.map(l => l.length), lines[0][0], lines[1][0], high > higher], [[2, 2], 2, 1, true], `Ana 40, Ben 80, both level: ${JSON.stringify(lines)}`);
+});

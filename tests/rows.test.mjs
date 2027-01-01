@@ -16,6 +16,7 @@ const model = { culture: 'en-US', roles: [], relationships: [], tables: [
   { name: 'Shop', columns: [column('Shop', 'string'), column('Size', 'string', { sortByColumn: 'Order' }), column('Order', 'int64'), column('Sales', 'int64')], measures: [measure('Sold', 'SUM(Shop[Sales])'), { ...measure('Sold, but not in medium shops', 'CALCULATE([Sold], KEEPFILTERS(Shop[Size] <> "Medium"))'), formatStringDefinition: { expression: '"#,0 \\p\\i\\e\\c\\e\\s"' } }, measure('Colour', 'IF([Sold] > 4000000, "#00FF00", "#FF0000")')] },
   { name: 'Grid', columns: [column('Product', 'string'), column('Month', 'int64'), column('Units', 'int64')], measures: [measure('Units sold', 'SUM(Grid[Units])')] },
   { name: 'Visit', columns: [column('Door', 'string'), column('Day', 'dateTime'), column('People', 'int64')], measures: [measure('Visits', 'SUM(Visit[People])')] },
+  { name: 'Team', columns: [column('Person', 'string'), column('Month', 'string', { sortByColumn: 'No' }), column('No', 'int64'), column('Kind', 'string'), column('Earned', 'int64')], measures: [measure('Earnings', 'SUM(Team[Earned])')] },
 ] };
 fs.writeFileSync(path.join(dir, 'model.json'), JSON.stringify({ model }));
 {
@@ -26,6 +27,8 @@ fs.writeFileSync(path.join(dir, 'model.json'), JSON.stringify({ model }));
   await con.run(`CREATE TABLE "Grid" AS SELECT printf('Product %04d', p) AS "Product", m::BIGINT AS "Month", (p * m % 97 + 1)::BIGINT AS "Units" FROM range(1, 1001) t(p), range(1, 13) u(m)`);
   // The last door was closed on the second day.
   await con.run(`CREATE TABLE "Visit" AS SELECT printf('Door %02d', d) AS "Door", (DATE '2024-01-01' + n::INT)::TIMESTAMP AS "Day", (d * 1000 + n)::BIGINT AS "People" FROM range(1, 31) t(d), range(1000) u(n) WHERE d <> 30 OR n <> 1`);
+  // Ana has no February. Every month is better than the one before it.
+  await con.run(`CREATE TABLE "Team" AS SELECT * FROM (VALUES ('Ana', 'Jan', 1, 'New', 1), ('Ana', 'Mar', 3, 'Old', 30), ('Ben', 'Jan', 1, 'New', 2), ('Ben', 'Feb', 2, 'New', 20), ('Ben', 'Feb', 2, 'Old', 21), ('Ben', 'Mar', 3, 'New', 31)) t("Person", "Month", "No", "Kind", "Earned")`);
   con.closeSync(); db.closeSync();
 }
 const M = name => ({ Measure: { Expression: { SourceRef: { Entity: 'Any' } }, Property: name } }), C = (table, name) => ({ Column: { Expression: { SourceRef: { Entity: table } }, Property: name } });
@@ -43,7 +46,13 @@ visual('long lines', 'tableEx', { Values: [C('Visit', 'Door'), M('Visits'), line
 visual('matrix', 'pivotTable', { Columns: [C('Grid', 'Month')], Rows: [C('Grid', 'Product')], Values: [M('Units sold')] });
 visual('matrix by value', 'pivotTable', { Rows: [C('Grid', 'Product')], Columns: [C('Grid', 'Month')], Values: [M('Units sold')] }, [M('Units sold'), 'Descending']);
 
-const engine = await openReport(dir), { server } = loadDefinition(path.join(dir, 'report'), model), report = { engine, cache: new Map(), who: { unrestricted: true } };
+const team = { Rows: [C('Team', 'Person')], Category: [C('Team', 'Month')], Y: [M('Earnings')] };
+visual('small multiples', 'columnChart', team, [M('Earnings'), 'Descending']);
+visual('small multiples, last month first', 'columnChart', team, [C('Team', 'Month'), 'Descending']);
+visual('small multiples, last person first', 'columnChart', team, [C('Team', 'Person'), 'Descending']);
+visual('combo in small multiples', 'lineStackedColumnComboChart', { ...team, Series: [C('Team', 'Kind')], Y2: [M('Earnings')] });
+
+const engine = await openReport(dir), { server, browser } = loadDefinition(path.join(dir, 'report'), model), report = { engine, cache: new Map(), who: { unrestricted: true } };
 after(() => { engine.close(); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch { /* Windows may still hold a file */ } });
 const ask = (name, state) => queryVisual(report, server.p[name], state);
 // The same with an engine that never finishes with some questions.
@@ -95,4 +104,13 @@ test('a small line in a cell is complete, or it says that it is not there', asyn
   assert.deepEqual(long.slice(20).map(r => r.slice(1)), Array(10).fill([undefined, undefined, undefined, '…']));
   const failed = (await without('lines', /'Grid'\[Month\]/)).rows;
   assert.deepEqual([failed.length, failed[0].p0, new Set(failed.map(r => r.t1))], [1000, 'Product 0001', new Set(['…'])], 'a line that cannot be calculated');
+});
+
+test('small multiples get their categories in their own order, and the lines of a combo chart for every panel', async () => {
+  const rows = async name => (await ask(name)).rows.map(r => `${r.p1} ${r.p0}`);
+  assert.deepEqual(await rows('small multiples'), ['Jan Ana', 'Jan Ben', 'Feb Ben', 'Mar Ana', 'Mar Ben'], 'an order by value counts for nothing, as in Desktop');
+  assert.deepEqual(await rows('small multiples, last month first'), ['Mar Ana', 'Mar Ben', 'Feb Ben', 'Jan Ana', 'Jan Ben']);
+  assert.deepEqual(browser.pages[0].visuals.filter(v => v.turned).map(v => v.id), ['small multiples, last person first']);
+  const { levels } = await ask('combo in small multiples');
+  assert.deepEqual(levels[0].rows.map(r => `${r.p1} ${r.p0} ${r.p4}`).sort(), ['Feb Ben 41', 'Jan Ana 1', 'Jan Ben 2', 'Mar Ana 30', 'Mar Ben 31']);
 });

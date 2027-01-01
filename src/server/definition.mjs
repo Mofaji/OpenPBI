@@ -471,8 +471,15 @@ function readVisual(v, theme, model, packages) {
     if (data) browser.fields = fields.map(publicField);
   } else browser.unsupported = unsupported;
 
-  const sort = (query?.sortDefinition?.sort ?? []).map(s => ({ field: readField(s.field, {}, model), descending: s.direction === 'Descending' })).filter(s => s.field);
-  const sortAt = sort[0] ? fields.findIndex(f => !f.spark && ['measure', 'table', 'column', 'aggregate'].every(k => f[k] === sort[0].field[k])) : -1;
+  const same = (a, b) => ['measure', 'table', 'column', 'aggregate'].every(k => a[k] === b[k]);
+  let sort = (query?.sortDefinition?.sort ?? []).map(s => ({ field: readField(s.field, {}, model), descending: s.direction === 'Descending' })).filter(s => s.field);
+  // In small multiples the categories and the charts stand in their own order, or turned round. An order by a value counts for nothing there, as measured in Desktop.
+  const groups = fields.filter(f => f.role === 'Category' && isGroup(f)), split = fields.find(f => f.role === 'Rows'), down = field => !!sort.find(s => same(s.field, field))?.descending;
+  if (groups.length && split) {
+    if (down(split)) browser.turned = true;
+    sort = groups.map(field => ({ field, descending: down(field) }));
+  }
+  const sortAt = sort[0] ? fields.findIndex(f => !f.spark && same(f, sort[0].field)) : -1;
   if (sortAt >= 0) browser.sorted = { field: sortAt, descending: sort[0].descending };
   const needsData = data && !unsupported && fields.length;
   if (!needsData && !bindings.length) return { browser };
@@ -485,7 +492,7 @@ function readVisual(v, theme, model, packages) {
     levels.push(...subtotals(fields, fields.flatMap((f, i) => isGroup(f) && !f.closed ? [i] : []), { rowSubtotals, columnSubtotals }));
   }
   // The lines of a combo chart are not split by the legend of its columns, and a chart with a legend is sorted by the measure of the whole category.
-  if ((/ComboChart$/.test(type) || data?.includes('Category') && !/^(scatter|pie|donut)|map$/i.test(type) && sortAt >= 0 && !isGroup(fields[sortAt])) && fields.some(f => f.role === 'Series')) levels.push(fields.flatMap((f, i) => isGroup(f) && !f.closed && f.role === 'Category' ? [i] : []));
+  if ((/ComboChart$/.test(type) || data?.includes('Category') && !/^(scatter|pie|donut)|map$/i.test(type) && sortAt >= 0 && !isGroup(fields[sortAt])) && fields.some(f => f.role === 'Series')) levels.push(fields.flatMap((f, i) => isGroup(f) && !f.closed && ['Category', 'Rows'].includes(f.role) ? [i] : []));
   if (type === 'ganttChart' && roleOf('Category').length) levels.push(roleOf('Category')); // the rows of the groups
   // A new card with a trend line shows the value of the whole period, not of its last point.
   if (type === 'cardVisual' && fields.some(f => f.role === 'TrendVisualCategory')) levels.push(fields.flatMap((f, i) => isGroup(f) && f.role === 'Rows' ? [i] : []));
