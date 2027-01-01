@@ -14,6 +14,8 @@ const column = (name, dataType, more) => ({ name, dataType, sourceColumn: name, 
 const model = { culture: 'en-US', roles: [], relationships: [], tables: [
   { name: 'Day', columns: [column('Day', 'dateTime'), column('Steps', 'int64')], measures: [measure('Steps of the day', 'SUM(Day[Steps])')] },
   { name: 'Shop', columns: [column('Shop', 'string'), column('Size', 'string', { sortByColumn: 'Order' }), column('Order', 'int64'), column('Sales', 'int64')], measures: [measure('Sold', 'SUM(Shop[Sales])'), measure('Sold, but not in medium shops', 'CALCULATE([Sold], KEEPFILTERS(Shop[Size] <> "Medium"))'), measure('Colour', 'IF([Sold] > 4000000, "#00FF00", "#FF0000")')] },
+  { name: 'Grid', columns: [column('Product', 'string'), column('Month', 'int64'), column('Units', 'int64')], measures: [measure('Units sold', 'SUM(Grid[Units])')] },
+  { name: 'Visit', columns: [column('Door', 'string'), column('Day', 'dateTime'), column('People', 'int64')], measures: [measure('Visits', 'SUM(Visit[People])')] },
 ] };
 fs.writeFileSync(path.join(dir, 'model.json'), JSON.stringify({ model }));
 {
@@ -21,6 +23,9 @@ fs.writeFileSync(path.join(dir, 'model.json'), JSON.stringify({ model }));
   await con.run(`CREATE TABLE "Day" AS SELECT (DATE '2012-01-01' + n::INT)::TIMESTAMP AS "Day", n::BIGINT AS "Steps" FROM range(5000) t(n)`);
   // The sales of the shops go up and down with their number, and every one is there once.
   await con.run(`CREATE TABLE "Shop" AS SELECT printf('Shop %04d', n) AS "Shop", ['Large', 'Small', 'Medium'][n % 3 + 1] AS "Size", [3, 1, 2][n % 3 + 1]::BIGINT AS "Order", (n * 7919 % 10007)::BIGINT AS "Sales" FROM range(1, 2501) t(n)`);
+  await con.run(`CREATE TABLE "Grid" AS SELECT printf('Product %04d', p) AS "Product", m::BIGINT AS "Month", (p * m % 97 + 1)::BIGINT AS "Units" FROM range(1, 1001) t(p), range(1, 13) u(m)`);
+  // The last door was closed on the second day.
+  await con.run(`CREATE TABLE "Visit" AS SELECT printf('Door %02d', d) AS "Door", (DATE '2024-01-01' + n::INT)::TIMESTAMP AS "Day", (d * 1000 + n)::BIGINT AS "People" FROM range(1, 31) t(d), range(1000) u(n) WHERE d <> 30 OR n <> 1`);
   con.closeSync(); db.closeSync();
 }
 const M = name => ({ Measure: { Expression: { SourceRef: { Entity: 'Any' } }, Property: name } }), C = (table, name) => ({ Column: { Expression: { SourceRef: { Entity: table } }, Property: name } });
@@ -31,10 +36,17 @@ visual('kpi', 'kpi', { Indicator: [M('Steps of the day')], TrendLine: [C('Day', 
 visual('plain kpi', 'kpi', { Indicator: [M('Steps of the day')] });
 visual('table', 'tableEx', { Values: [C('Shop', 'Shop'), C('Shop', 'Size'), M('Sold')] }, [C('Shop', 'Shop'), 'Ascending']);
 visual('sizes', 'columnChart', { Category: [C('Shop', 'Size')], Y: [M('Sold, but not in medium shops')] }, undefined, { dataPoint: [{ properties: { fill: { solid: { color: { expr: M('Colour') } } } }, selector: { data: [{ dataViewWildcard: { matchingOption: 1 } }] } }] });
+const line = (along, of) => ({ SparklineData: { Measure: M(of), Groupings: [along] } });
+visual('lines', 'tableEx', { Values: [C('Grid', 'Product'), line(C('Grid', 'Month'), 'Units sold')] });
+visual('long lines', 'tableEx', { Values: [C('Visit', 'Door'), M('Visits'), line(C('Visit', 'Day'), 'Visits')] }, [M('Visits'), 'Descending']);
+visual('matrix', 'pivotTable', { Columns: [C('Grid', 'Month')], Rows: [C('Grid', 'Product')], Values: [M('Units sold')] });
+visual('matrix by value', 'pivotTable', { Rows: [C('Grid', 'Product')], Columns: [C('Grid', 'Month')], Values: [M('Units sold')] }, [M('Units sold'), 'Descending']);
 
 const engine = await openReport(dir), { server } = loadDefinition(path.join(dir, 'report'), model), report = { engine, cache: new Map(), who: { unrestricted: true } };
 after(() => { engine.close(); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch { /* Windows may still hold a file */ } });
 const ask = (name, state) => queryVisual(report, server.p[name], state);
+// The same with an engine that never finishes with some questions.
+const without = (name, ...slow) => queryVisual({ ...report, cache: new Map(), engine: { bim: engine.bim, as: who => ({ query: (dax, options) => slow.some(s => s.test(dax)) ? Promise.reject(new Error('Interrupted: it took too long')) : engine.as(who).query(dax, options) }) } }, server.p[name]);
 
 test('a KPI ends with the last day, however many days there are', async () => {
   const { rows, more } = await ask('kpi'), days = rows.map(r => r.p1.slice(0, 10));
@@ -54,11 +66,27 @@ test('a table is sorted by the server: over all its rows, and by the sort-by col
 });
 
 test('when values are calculated one by one, a missing one is an error and not a gap', async () => {
-  // An engine that never finishes with some questions.
-  const without = (...slow) => queryVisual({ ...report, cache: new Map(), engine: { bim: engine.bim, as: who => ({ query: (dax, options) => slow.some(s => s.test(dax)) ? Promise.reject(new Error('Interrupted: it took too long')) : engine.as(who).query(dax, options) }) } }, server.p.sizes);
   const whole = /SUMMARIZECOLUMNS[^]*"p1"/, shown = { Small: '#00FF00', Large: '#00FF00' }, colours = ({ rows }) => Object.fromEntries(rows.map(r => [r.p0, r.b0]));
   assert.deepEqual(colours(await ask('sizes')), shown, 'all at once: no row for the medium shops, which have no value');
-  assert.deepEqual(colours(await without(whole)), shown, 'one by one: the same');
-  await assert.rejects(without(whole, /Sold, but[^]*"Large"/), /Interrupted/, 'the value of the large shops is missing');
-  assert.deepEqual(colours(await without(whole, /Colour[^]*"Large"/)), { ...shown, Large: null }, 'a colour may be missing');
+  assert.deepEqual(colours(await without('sizes', whole)), shown, 'one by one: the same');
+  await assert.rejects(without('sizes', whole, /Sold, but[^]*"Large"/), /Interrupted/, 'the value of the large shops is missing');
+  assert.deepEqual(colours(await without('sizes', whole, /Colour[^]*"Large"/)), { ...shown, Large: null }, 'a colour may be missing');
+});
+
+test('a matrix gets whole rows first, and every level says whether it is complete', async () => {
+  const { rows, more, scattered } = await ask('matrix'), months = Object.values(Object.groupBy(rows, r => r.p1)).map(r => r.length);
+  assert.deepEqual([rows.length, more, scattered, months.length, months.filter(n => n < 12)], [10_000, true, undefined, 834, [4]], '833 products with all their months, and the beginning of the next one');
+  const cut = await queryVisual(report, { ...server.p.matrix, limit: 500 }), byValue = await ask('matrix by value');
+  assert.deepEqual([{ open: 'all', ...cut }, ...cut.levels].map(l => [l.open, l.rows.length, !!l.more]), [['all', 500, true], [[1], 500, true], [[0], 12, false], [[], 1, false]]);
+  assert.deepEqual([byValue.rows.length, byValue.more, byValue.scattered, byValue.rows[0].p2], [10_000, true, true, 97], 'by value: the largest cells, wherever they are');
+});
+
+test('a small line in a cell is complete, or it says that it is not there', async () => {
+  const { rows } = await ask('lines');
+  assert.deepEqual(rows[2].p1, Array.from({ length: 12 }, (_, m) => [m, 3 * (m + 1) % 97 + 1]), 'along a whole number');
+  const long = (await ask('long lines')).rows.map(r => [r.p0, r.p2?.length, r.p2?.[1], r.p2?.at(-1), r.t2]);
+  assert.deepEqual([long.length, long[0], long[19]], [30, ['Door 30', 999, [2, 30002], [999, 30999], undefined], ['Door 11', 1000, [1, 11001], [999, 11999], undefined]], '20,000 points are whole lines for the first 20 rows, and every day has its own place');
+  assert.deepEqual(long.slice(20).map(r => r.slice(1)), Array(10).fill([undefined, undefined, undefined, '…']));
+  const failed = (await without('lines', /'Grid'\[Month\]/)).rows;
+  assert.deepEqual([failed.length, failed[0].p0, new Set(failed.map(r => r.t1))], [1000, 'Product 0001', new Set(['…'])], 'a line that cannot be calculated');
 });

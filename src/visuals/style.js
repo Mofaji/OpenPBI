@@ -29,11 +29,18 @@ export const pictureIn = (value, marked, report) => typeof value === 'string' &&
 export const wordless = (value, marked) => Array.isArray(value) || !!pictureIn(value, marked);
 
 export const mix = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('');
+// The lowest and the highest number of a column, worked out once for all its cells: a matrix can have 10,000 of them.
+const reaches = new WeakMap(); // rows -> column -> [lowest, highest]
+export function reach(rows, column) {
+  if (!reaches.has(rows)) reaches.set(rows, new Map());
+  const known = reaches.get(rows);
+  if (!known.has(column)) known.set(column, rows.reduce(([low, high], { [column]: n }) => typeof n === 'number' ? [Math.min(low, n), Math.max(high, n)] : [low, high], [Infinity, -Infinity]));
+  return known.get(column);
+}
 // Colour scale: stops at the lowest, middle and highest value, or at fixed values.
-function scaled(value, stops, all) {
-  const numbers = all.filter(n => typeof n === 'number');
+function scaled(value, stops, [low, high]) {
   if (typeof value !== 'number' || !stops.length) return undefined;
-  const low = Math.min(...numbers), high = Math.max(...numbers), at = stops.map((s, i) => s.at ?? low + (high - low) * i / Math.max(1, stops.length - 1));
+  const at = stops.map((s, i) => s.at ?? low + (high - low) * i / Math.max(1, stops.length - 1));
   if (stops.length < 2) return stops[0].color;
   // The middle decides between the two halves, as in Desktop: with a middle of 0 and only gains, even the smallest gain has nothing of the colour for losses.
   const i = stops.length > 2 && value >= at[1] ? 2 : 1;
@@ -61,7 +68,7 @@ export function fill(value, data, row) {
   if ('$f' in value) return row?.['t' + value.$f];
   if ('$b' in value) {
     const from = value.row ? row : data?.props, raw = from?.['b' + value.$b];
-    if (value.$scale) return scaled(raw, value.$scale, value.row ? data.rows.map(r => r['b' + value.$b]) : [raw]);
+    if (value.$scale) return scaled(raw, value.$scale, value.row ? reach(data.rows, 'b' + value.$b) : [raw, raw]);
     if (value.short) return from && (typeof raw === 'number' ? { n: raw, ...value.short } : { n: raw ?? '', format: '', name: value.short.name });
     return value.text ? from && (from['x' + value.$b] ?? raw ?? '') : raw ?? undefined;
   }

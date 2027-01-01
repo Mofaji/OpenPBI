@@ -2,7 +2,7 @@
 // Table and matrix.
 import { useMemo, useState } from 'react';
 import { line as lineShape } from 'd3-shape';
-import { alpha, cutNote, font, INK, mix, pick, pictureIn, pt, SOFT, takesTurns } from './style.js';
+import { alpha, cutNote, font, INK, mix, pick, pictureIn, pt, reach, SOFT, takesTurns } from './style.js';
 
 const wrapOf = g => g.wordWrap === false ? 'nowrap' : 'pre-line';
 // One line height for Segoe, in whole pixels as Desktop has it, so that a symbol from another font does not make its row higher.
@@ -42,12 +42,18 @@ function Cell({ value, text, image, web, grid, bar, all, report, late, icon, loo
   const url = pictureIn(value, image, report);
   if (url) return <img src={url} alt="" style={{ display: 'block', maxWidth: grid.imageWidth ?? 'none', height: grid.imageHeight ?? 75, objectFit: 'contain' }} />;
   if (bar && typeof value === 'number') {
-    const low = Math.min(0, typeof bar.minValue === 'number' ? bar.minValue : Math.min(...all)), high = Math.max(0, typeof bar.maxValue === 'number' ? bar.maxValue : Math.max(...all)), span = (high - low) || 1, zero = -low / span * 100, w = Math.abs(value) / span * 100;
+    const low = Math.min(0, typeof bar.minValue === 'number' ? bar.minValue : all[0]), high = Math.max(0, typeof bar.maxValue === 'number' ? bar.maxValue : all[1]), span = (high - low) || 1, zero = -low / span * 100, w = Math.abs(value) / span * 100;
     // The bar is as high as the row; it begins at the edge of the cell and ends where the text ends.
     const from = Math.max(0, value < 0 ? zero - w : zero), pad = 'var(--row)';
     return <><i style={{ position: 'absolute', top: pad, bottom: pad, [bar.reverseDirection ? 'right' : 'left']: `calc((100% - 5px) * ${from / 100})`, width: `calc((100% - 5px) * ${Math.min(100, w) / 100})`, background: value < 0 ? bar.negativeColor ?? '#D64550' : bar.positiveColor ?? '#118DFF' }} />{!bar.hideText && <span style={{ position: 'relative' }}>{text}</span>}</>;
   }
   return late ? <div style={{ contain: 'inline-size' }}>{text}</div> : text;
+}
+
+// Below a table that lacks something. Small lines can be missing although every row is there.
+function Lacks({ data, what, cells = data.more }) {
+  const said = [cutNote(data, 'first', what), (cells || data.fields.some((f, i) => f.spark && data.rows.some(r => r['t' + i]))) && 'Cells with … were not loaded.'].filter(Boolean).join(' ');
+  return said && <p>{said}</p>;
 }
 
 // What the older themes, those before Fluent2, leave to the table itself: faint lines, little air, and the colour of the theme's text.
@@ -82,10 +88,10 @@ export function Table({ v, o, raw, data, ui, report, area, theme }) {
       <tbody>{rows.map((r, y) => <tr key={y} data-i={y} style={{ opacity: ui.isOn(y) ? undefined : 0.4 }}>{columns.map(({ i }) => {
         const own = pick(byRow.filter(e => e.col === i || e.match), undefined, { col: i, row: r, data }), alternate = y % 2 ? 'Secondary' : 'Primary', styled = pick(raw.columnFormatting?.filter(e => e.col === i), undefined, { col: i, row: r, data }), bar = styled.dataBars;
         return <td key={i} style={{ position: bar && 'relative', ...words({ ...values, ...own }, size), color: own.fontColor ?? styled.fontColor ?? values['fontColor' + alternate] ?? values.fontColor, background: own.backColor ?? styled.backColor ?? values['backColor' + alternate] ?? values.backColor, ...base(align(i, r)), ...(y === rows.length - 1 && { borderBottom: 'none' }), whiteSpace: wrapOf(values), overflowWrap: values.wordWrap === false ? undefined : 'break-word', textAlign: align(i, r) }}>
-          <Cell value={r['p' + i]} text={r['t' + i]} image={data.fields[i].image} web={data.fields[i].web} grid={grid} bar={bar} all={bar && data.rows.map(x => x['p' + i]).filter(n => typeof n === 'number')} report={report} late={!fixed && y >= 50} icon={own.icon} look={data.fields[i].spark && col('sparklines', i)} own={{ urlIcon: values.urlIcon, webURL: own.webURL }} /></td>;
+          <Cell value={r['p' + i]} text={r['t' + i]} image={data.fields[i].image} web={data.fields[i].web} grid={grid} bar={bar} all={bar && reach(data.rows, 'p' + i)} report={report} late={!fixed && y >= 50} icon={own.icon} look={data.fields[i].spark && col('sparklines', i)} own={{ urlIcon: values.urlIcon, webURL: own.webURL }} /></td>;
       })}</tr>)}</tbody>
       {sums && <tfoot><tr>{columns.map(({ i }, n) => <td key={i} style={{ ...words({ bold: true, fontSize: values.fontSize, ...total }, size), overflowWrap: 'break-word', color: total.fontColor ?? theme.text.label?.color, background: total.backColor ?? values.backColorPrimary ?? '#ffffff', ...base(align(i)), borderBottom: 'none', borderTop: `1px solid ${accent}`, textAlign: align(i) }}>{'p' + i in sums ? <Cell value={sums['p' + i]} text={sums['t' + i]} image={data.fields[i].image} grid={grid} report={report} look={data.fields[i].spark && col('sparklines', i)} /> : n ? '' : total.label ?? 'Total'}</td>)}</tr></tfoot>}
-    </table>{data.more && <p>{cutNote(data)}</p>}</div>);
+    </table><Lacks data={data} cells={false} /></div>);
 }
 
 const keyOf = (r, list) => JSON.stringify(list.map(i => r['p' + i]));
@@ -98,13 +104,13 @@ export function Matrix({ v, o, raw, data, ui, report, theme }) {
   // Tabular: every level has a column of its own, and a group ends with its total.
   const tabular = pick(o.general).layout === 'Tabular' && rowFields.length > 1, sides = tabular ? rowFields.length : Math.min(1, rowFields.length), blank = pick(o.blankRows).showBlankRows === true, below = totals.rowSubtotalsPosition === 'Bottom';
   const accent = `1px solid ${grid.outlineColor ?? theme.tableAccent ?? INK}`; // below the headers and beside the row headers
-  const { cells, peers, rowTree, columns } = useMemo(() => {
-    const peers = new Map(), cells = new Map(), all = [{ open: [...rowFields, ...colFields], rows: data.rows }, ...(data.levels ?? [])];
-    for (const { open, rows } of all) { const rf = rowFields.filter(i => open.includes(i)), cf = colFields.filter(i => open.includes(i)); peers.set(rf.length + '/' + cf.length, { ...data, rows }); for (const r of rows) cells.set(keyOf(r, rf) + keyOf(r, cf), r); }
+  const { cells, peers, places, rowTree, columns } = useMemo(() => {
+    const peers = new Map(), cells = new Map(), all = [{ open: [...rowFields, ...colFields], rows: data.rows, more: data.more }, ...(data.levels ?? [])];
+    for (const { open, rows, more } of all) { const rf = rowFields.filter(i => open.includes(i)), cf = colFields.filter(i => open.includes(i)); peers.set(rf.length + '/' + cf.length, { ...data, rows, more, last: rows.length && keyOf(rows.at(-1), rf) }); for (const r of rows) cells.set(keyOf(r, rf) + keyOf(r, cf), r); }
     const tree = (fields, total) => { const walk = (rows, depth, path) => depth >= fields.length ? [] : [...Map.groupBy(rows, r => r['p' + fields[depth]])].map(([value, list]) => ({ r: list[0], depth, path: [...path, value], text: list[0]['t' + fields[depth]] || '(Blank)', order: list[0]['o' + fields[depth]] ?? value, list }))
       .map(n => ({ ...n, sum: total && v.sorted ? cells.get(JSON.stringify(n.path) + '[]')?.['p' + v.sorted.field] : undefined })).sort((a, b) => a.sum !== undefined || b.sum !== undefined ? compare(a.sum, b.sum) * (v.sorted.descending ? -1 : 1) : compare(a.order, b.order) * (v.sorted?.field === fields[depth] && v.sorted.descending ? -1 : 1)).map(n => ({ ...n, children: walk(n.list, depth + 1, n.path) })); return walk(data.rows, 0, []); };
     const leaves = nodes => nodes.flatMap(n => n.children.length ? leaves(n.children) : [n]);
-    return { cells, peers, rowTree: tree(rowFields, v.sorted && valueFields.includes(v.sorted.field)), columns: colFields.length ? leaves(tree(colFields, false)) : [{ path: [] }] };
+    return { cells, peers, places: new Map(data.rows.map((r, i) => [r, i])), rowTree: tree(rowFields, v.sorted && valueFields.includes(v.sorted.field)), columns: colFields.length ? leaves(tree(colFields, false)) : [{ path: [] }] };
   }, [data]);
   const startOpen = Math.max(0, rowFields.filter(i => data.fields[i].active).length - 1), isOpen = n => { const k = JSON.stringify(n.path); return n.depth < startOpen ? !closed.has(k) : opened.has(k); };
   const toggle = n => { const k = JSON.stringify(n.path), flip = set => { const next = new Set(set); if (!next.delete(k)) next.add(k); return next; }; if (n.depth < startOpen) setClosed(flip); else setOpened(flip); };
@@ -120,16 +126,17 @@ export function Matrix({ v, o, raw, data, ui, report, theme }) {
   if (!rowFields.length) rows.push({ path: [], depth: 0, text: '', children: [] });
   const wide = colFields.length > 0 && totals.columnSubtotals !== false ? [...columns, { path: [], total: true, text: totals.columnSubtotalsLabel ?? 'Total' }] : columns, slots = onRows ? [null] : valueFields;
   const width = (i, row) => pick(raw.columnWidth?.filter(e => e.col === i || e.match && e.col === undefined), undefined, { col: i, row }).value, // of a value field, or of the column of one value
-     formatting = i => pick(raw.columnFormatting?.filter(e => e.col === i), undefined, { col: i, data });
+     formats = new Map(valueFields.map(i => [i, pick(raw.columnFormatting?.filter(e => e.col === i), undefined, { col: i, data })]));
   const th = (g, more) => ({ ...words(g, size), color: g.fontColor, background: g.backColor, ...base(), whiteSpace: wrapOf(g), textAlign: g.alignment?.toLowerCase() ?? 'left', ...more });
   // Rules that the report sets for the values only do not colour the totals, nor the rows of open groups.
   const plain = raw.values?.map(e => e.only ? Object.fromEntries(Object.entries(e).filter(([, x]) => x === null || typeof x !== 'object')) : e);
   // A colour scale compares only the cells of one level.
-  const show = (n, c, i) => {
-    const r = n.empty ? undefined : cells.get(JSON.stringify(n.path) + JSON.stringify(c.path)), own = pick((n.total || c.total || n.sum || n.children?.length > 0 && isOpen(n) ? plain : raw.values)?.filter(e => e.col === i || e.col === undefined), undefined, { col: i, row: r, data: peers.get(n.path.length + '/' + c.path.length) ?? data }), extra = n.total ? pick(raw.rowTotal, undefined, { row: r, data }) : c.total ? columnTotal : {}, index = data.rows.indexOf(r);
-    const alternate = rows.indexOf(n) % 2 && !n.total ? 'Secondary' : 'Primary', bar = formatting(i).dataBars, bold = n.total || n.sum || c.total || n.children?.length > 0 && isOpen(n), align = formatting(i).alignment?.toLowerCase() ?? (typeof r?.['p' + i] === 'string' ? 'left' : 'right');
-    return <td key={JSON.stringify(c.path) + c.total + i} data-i={index < 0 ? undefined : index} style={{ position: bar && 'relative', ...words({ bold, ...own, ...extra }, size), color: extra.fontColor ?? (n.total || c.total || theme.classic && bold ? theme.text.label?.color : undefined) ?? own.fontColor ?? values['fontColor' + alternate], background: extra.backColor ?? own.backColor ?? values['backColor' + alternate] ?? (n.total ? theme.background : undefined), ...base(align), whiteSpace: wrapOf(own), textAlign: align }}>
-      <Cell value={r?.['p' + i]} text={r?.['t' + i] ?? ''} image={data.fields[i]?.image} web={data.fields[i]?.web} grid={grid} bar={!n.total && bar} all={bar && data.rows.map(x => x['p' + i]).filter(q => typeof q === 'number')} report={report} icon={own.icon} look={data.fields[i]?.spark && pick(raw.sparklines?.filter(e => e.col === i), undefined, { col: i, data })} own={own} /></td>;
+  const show = (n, c, i, y) => {
+    const path = JSON.stringify(n.path), level = peers.get(n.path.length + '/' + c.path.length), r = n.empty ? undefined : cells.get(path + JSON.stringify(c.path)), own = pick((n.total || c.total || n.sum || n.children?.length > 0 && isOpen(n) ? plain : raw.values)?.filter(e => e.col === i || e.col === undefined), undefined, { col: i, row: r, data: level ?? data }), extra = n.total ? pick(raw.rowTotal, undefined, { row: r, data }) : c.total ? columnTotal : {}, format = formats.get(i);
+    const lost = !r && !n.empty && level?.more && (data.scattered || level.last === path); // whole rows come first, so only the last one can lack something, unless the cells are sorted by value
+    const alternate = y % 2 && !n.total ? 'Secondary' : 'Primary', bar = format.dataBars, bold = n.total || n.sum || c.total || n.children?.length > 0 && isOpen(n), align = format.alignment?.toLowerCase() ?? (typeof r?.['p' + i] === 'string' ? 'left' : 'right');
+    return <td key={JSON.stringify(c.path) + c.total + i} data-i={places.get(r)} style={{ position: bar && 'relative', ...words({ bold, ...own, ...extra }, size), color: extra.fontColor ?? (n.total || c.total || theme.classic && bold ? theme.text.label?.color : undefined) ?? own.fontColor ?? values['fontColor' + alternate], background: extra.backColor ?? own.backColor ?? values['backColor' + alternate] ?? (n.total ? theme.background : undefined), ...base(align), whiteSpace: wrapOf(own), textAlign: align }}>
+      <Cell value={r?.['p' + i]} text={lost ? '…' : r?.['t' + i] ?? ''} image={data.fields[i]?.image} web={data.fields[i]?.web} grid={grid} bar={!n.total && bar} all={bar && reach(data.rows, 'p' + i)} report={report} icon={own.icon} look={data.fields[i]?.spark && pick(raw.sparklines?.filter(e => e.col === i), undefined, { col: i, data })} own={own} /></td>;
   };
   const direction = v.sorted?.descending ? 'descending' : 'ascending', byRow = v.sorted && rowFields.includes(v.sorted.field) ? direction : undefined; // no arrow when the report saved no order
   const lone = (onRows || valueFields.length === 1) && colFields.length > 0; // one value needs no header of its own
@@ -147,14 +154,14 @@ export function Matrix({ v, o, raw, data, ui, report, theme }) {
         {!lone && <tr>{corner(data.fields[rowFields[0]]?.label ?? ' ', { borderBottom: accent })}{wide.flatMap((_, k) => slots.map(i => <th key={k + '.' + i} scope="col" aria-sort={v.sorted?.field === i && wide[k].path.length === 0 ? direction : undefined} style={th(head, { textAlign: head.alignment?.toLowerCase() ?? (theme.classic ? 'left' : 'right'), borderBottom: accent })}>{i === null ? '' : data.fields[i].label}</th>))}</tr>}
       </thead>
       <tbody>{rows.flatMap((n, y) => n.gap ? [<tr key={y}><td colSpan={99} style={{ ...words(side, size), ...base() }}>&nbsp;</td></tr>] : (onRows ? valueFields : [null]).map((only, z) => (
-        <tr key={y + '.' + z} className={n.total && !onRows ? 'sum' : undefined} style={{ opacity: n.r && !ui.isOn(data.rows.indexOf(n.r)) && !n.children.length ? 0.4 : undefined }}>
+        <tr key={y + '.' + z} className={n.total && !onRows ? 'sum' : undefined} style={{ opacity: n.r && !ui.isOn(places.get(n.r)) && !n.children.length ? 0.4 : undefined }}>
           {tabular ? rowFields.map((_, l) => { const h = n.heads?.[l], first = z === 0 && (!h || rows[y - 1]?.heads?.[l]?.r !== h.r), told = h ? (first || side.repeatRowHeaders === true) && h.text : z === 0 && (n.total ? !l : l === n.heads.length) && (n.total ? n.text : 'Total'), last = l === rowFields.length - 1 && !onRows; return (
             <th key={l} scope="row" style={th({ ...side, bold: n.total || !h || h.children.length > 0 && isOpen(h) || side.bold }, { paddingLeft: l < rowFields.length - 1 ? 5 : undefined, ...(last && { borderRight: accent }) })}>{h && l < rowFields.length - 1 && (first ? Fold(h) : <i className="fold new" style={{ visibility: 'hidden' }} />)}{told}</th>); })
             : rowFields.length > 0 && <th scope="row" style={th({ ...side, backColor: banded ? values['backColor' + (y % 2 && !n.total ? 'Secondary' : 'Primary')] ?? (n.total ? theme.background : undefined) : side.backColor, ...(n.sum && { bold: true }), ...(n.total && { bold: true, ...rowTotal }) }, { paddingLeft: 5 + n.depth * (side.steppedLayoutIndentation ?? 10), ...(!onRows && { borderRight: accent }) })}>{z === 0 && <>{Fold(n) || plainRows && rowFields.length > 1 && <i className="fold new" style={{ visibility: 'hidden' }} />}{n.text}</>}</th>}
           {onRows && <th scope="row" style={th({ ...side, bold: n.total || n.sum || side.bold }, { borderRight: accent })}>{data.fields[only].label}</th>}
-          {wide.flatMap(c => (onRows ? [only] : valueFields).map(i => show(n, c, i)))}
+          {wide.flatMap(c => (onRows ? [only] : valueFields).map(i => show(n, c, i, y)))}
         </tr>)))}</tbody>
-    </table>{data.more && <p>{cutNote(data)}</p>}</div>);
+    </table><Lacks data={data} what="values" /></div>);
 }
 // Column headers of one level: neighbours below the same parents share a header.
 function spans(columns, depth) {

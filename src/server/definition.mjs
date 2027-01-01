@@ -491,7 +491,7 @@ function readVisual(v, theme, model, packages) {
   if (type === 'cardVisual' && fields.some(f => f.role === 'TrendVisualCategory')) levels.push(fields.flatMap((f, i) => isGroup(f) && f.role === 'Rows' ? [i] : []));
   if (pack?.group && roleOf(pack.group).length && sortAt >= 0 && !isGroup(fields[sortAt])) levels.push(fields.flatMap((f, i) => isGroup(f) && f.role !== pack.group ? [i] : []));
   if (pack?.levels) { const rows = roleOf(pack.levels); for (let n = rows.length - 1; n >= 0; n--) levels.push(rows.slice(0, n)); }
-  const limit = pack ? pack.limit : type === 'scatterChart' ? Math.min(10_000, o('general').dataVolume ?? 10_000) : type === 'deneb' ? 10_000 : ['tableEx', 'pivotTable', ...SLICERS].includes(type) ? 1000 : 3500;
+  const limit = pack ? pack.limit : type === 'scatterChart' ? Math.min(10_000, o('general').dataVolume ?? 10_000) : type === 'deneb' || type === 'pivotTable' ? 10_000 : ['tableEx', ...SLICERS].includes(type) ? 1000 : 3500;
   // A slicer from one value to another only needs the lowest and the highest.
   const range = type === 'slicer' && ['Between', 'Before', 'After', 'RelativeDatePicker'].includes(o('data').mode) && fields.length > 0 && ['int64', 'double', 'decimal', 'dateTime'].includes(fields[0].type);
   if (range) browser.range = true;

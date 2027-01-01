@@ -285,3 +285,21 @@ test('a visual that did not get all its rows says so', async () => {
   const tree = more => draw('Tree', { fields: [{ role: 'Analyze', label: 'Sales' }, { role: 'ExplainBy', label: 'Shop', type: 'string' }], rows: [{ p0: 9, t0: '9' }] }, { v: { tree: { levels: [{ field: 1 }], path: [] } }, ui: { useLevels: () => () => ({ rows: [{ p0: 9, t0: '9', p1: 'A', t1: 'A' }], more }) } });
   assert.deepEqual([tree(true), tree(false)].map(html => /Showing the first 1 rows/.test(html)), [true, false]);
 });
+
+test('a cell of a matrix that was not loaded says so, a blank one stays blank', () => {
+  const fields = [{ role: 'Rows', label: 'Product', type: 'string' }, { role: 'Columns', label: 'Month', type: 'int64' }, { role: 'Values', label: 'Units' }], cell = (p0, p1, p2) => ({ ...(p0 && { p0, t0: p0 }), ...(p1 && { p1, t1: 'M' + p1 }), p2, t2: String(p2) });
+  const rows = [cell('A', 1, 1), cell('A', 3, 3), cell('B', 1, 5), cell('B', 2, 6)], levels = [{ open: [0], rows: [cell('A', 0, 40), cell('B', 0, 50)] }, { open: [1], rows: [cell(0, 1, 10), cell(0, 2, 20), cell(0, 3, 60)] }, { open: [], rows: [cell(0, 0, 90)] }];
+  const drawn = answer => { const html = draw('Matrix', { fields, rows, more: false, levels, ...answer }); return [...[...html.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(-3).map(([, tr]) => [...tr.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map(m => m[1]).join('|')), /<p>(.*?)<\/p>/.exec(html)?.[1]]; }, note = 'Showing the first 4 values. Cells with … were not loaded.';
+  assert.deepEqual(drawn(), ['1||3|40', '5|6||50', '10|20|60|90', undefined]);
+  assert.deepEqual(drawn({ more: true }), ['1||3|40', '5|6|…|50', '10|20|60|90', note], 'whole rows come first, so only the last one can lack something');
+  assert.deepEqual(drawn({ more: true, scattered: true }), ['1|…|3|40', '5|6|…|50', '10|20|60|90', note], 'sorted by value, any cell can be missing');
+  assert.deepEqual(drawn({ more: true, scattered: true, levels: [{ ...levels[0], rows: levels[0].rows.slice(1), more: true }, ...levels.slice(1)] }), ['1|…|3|…', '5|6|…|50', '10|20|60|90', note], 'a total as well');
+});
+
+test('a small line that was not loaded says so below the table', () => {
+  const fields = [{ role: 'Rows', label: 'Shop', type: 'string' }, { role: 'Values', label: 'Sales by day', spark: true }];
+  const said = (name, more, t1) => { const html = draw(name, { fields, more, rows: [{ p0: 'A', t0: 'A', p1: [[0, 1], [1, 2]] }, { p0: 'B', t0: 'B', p1: null, ...(t1 && { t1 }) }] }); return [html.split('<svg').length - 1, html.split('>…<').length - 1, /<p>(.*?)<\/p>/.exec(html)?.[1]]; };
+  const lost = 'Cells with … were not loaded.';
+  assert.deepEqual([said('Table', false), said('Table', false, '…'), said('Table', true, '…'), said('Table', true)], [[1, 0, undefined], [1, 1, lost], [1, 1, 'Showing the first 2 rows. ' + lost], [1, 0, 'Showing the first 2 rows.']]);
+  assert.deepEqual([said('Matrix', false), said('Matrix', false, '…'), said('Matrix', true, '…')], [[1, 0, undefined], [1, 1, lost], [1, 1, 'Showing the first 2 values. ' + lost]]);
+});

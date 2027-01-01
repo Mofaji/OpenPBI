@@ -169,8 +169,10 @@ export function rowsDax(bim, query, { filters, tests, within = [], picked }, ope
     if (group(key)) keys.push('o' + i); // the order of these values, for legends
     order.push([columnRef(key), descending]);
   };
-  for (const s of query.sort) sortBy(s.field, s.descending);
-  for (const i of open) if (!query.sort.some(s => sameField(s.field, query.fields[i]))) sortBy(query.fields[i], false); // ties, and everything when no order was saved
+  // A matrix that is cut shall have whole rows, so its columns come last here. The browser puts both into their saved order.
+  const matrix = !!query.totals, saved = f => query.sort.find(s => sameField(s.field, f));
+  for (const s of query.sort) if (!matrix || !isGroup(s.field)) sortBy(s.field, s.descending);
+  for (const f of (matrix ? open.toSorted((a, b) => (query.fields[b].role === 'Rows') - (query.fields[a].role === 'Rows')) : open).map(i => query.fields[i])) if (matrix || !saved(f)) sortBy(f, !!saved(f)?.descending); // ties, and everything when no order was saved
   if (query.last) for (const o of order) o[1] = !o[1]; // the end of the rows: ask for them from there, answerOf turns them back
   const sorted = columns.splice(0);
   const measures = query.fields.map((f, i) => [f, i]).filter(([f]) => !isGroup(f) && !f.spark);
@@ -191,7 +193,7 @@ export function rowsDax(bim, query, { filters, tests, within = [], picked }, ope
   return {
     dax: `EVALUATE ${table}${groups.length && order.length ? ` ORDER BY ${order.map(([c, d]) => `${c} ${d ? 'DESC' : 'ASC'}`).join(', ')}` : ''}`,
     keys: [...keys, ...columns.map(([name]) => name)],
-    columns: groups, values: columns, order: order.map(([c, d]) => [c[0] === '[' ? c.slice(1, -1) : keys[groups.indexOf(c)], d]),
+    table, columns: groups, values: columns, order: order.map(([c, d]) => [c[0] === '[' ? c.slice(1, -1) : keys[groups.indexOf(c)], d]),
   };
 }
 
@@ -376,22 +378,32 @@ async function answerOf(report, saved, state = {}, timeout) {
     return { rows: shown };
   };
   // The small lines in the cells of a table: for every row the values along one more column, as [place, value].
-  // ponytail: 20,000 points for the whole visual; rows whose points come after that have no line.
-  const sparks = groups => Promise.all(query.fields.flatMap((f, i) => f.spark ? [[f, i]] : []).map(async ([{ spark, ...value }, i]) => {
-    const fields = [...groups.map(g => query.fields[g]), spark, value], n = groups.length, by = new Map();
+  // ponytail: 20,000 points for the whole visual. When there are more, the first rows get whole lines and the others say that theirs is missing.
+  const POINTS = 20_000;
+  const line = async ({ spark, ...value }, i, groups, given) => {
+    const by = new Map();
     if (groups.some(g => sameField(query.fields[g], spark))) return [i, by];
-    const { dax, keys } = rowsDax(bim, { fields, bindings: [], sort: [{ field: spark }], limit: 20_000 }, { filters: applied.filters, tests: [] }, fields.slice(0, -1).map((_, k) => k)), { rows } = await run(dax);
-    const at = name => keys.indexOf(name), places = new Map([...new Set(rows.map(r => String(+r[at('p' + n)] || r[at('p' + n)])))].map((v, k) => [v, k]));
-    for (const r of rows) { await pause(report.by); const key = JSON.stringify(groups.map((_, k) => jsonValue(r[at('p' + k)]))); if (!by.has(key)) by.set(key, []); by.get(key).push([places.get(String(+r[at('p' + n)] || r[at('p' + n)])), jsonValue(r[at('p' + (n + 1))])]); }
-    return [i, by];
-  }));
+    const points = async (groups, filters) => { // rows of [...the values of the groups, the value of the other column, the number]
+      const fields = [...groups.map(g => query.fields[g]), spark, value], { dax, keys } = rowsDax(bim, { fields, bindings: [], sort: [{ field: spark }], limit: POINTS }, { filters, tests: [] }, fields.slice(0, -1).map((_, k) => k));
+      return (await run(dax)).rows.map(r => fields.map((_, k) => jsonValue(r[keys.indexOf('p' + k)])));
+    };
+    let rows = await points(groups, applied.filters), whole = Infinity; // how many rows of the table have their line
+    if (rows.length > POINTS) {
+      whole = Math.floor(POINTS / (await points([], applied.filters)).length);
+      rows = whole ? await points(groups, [...applied.filters, rowsDax(bim, { ...query, limit: whole - 1 }, given, groups).table]) : [];
+    }
+    const places = new Map([...new Set(rows.map(r => r.at(-2)))].map((v, k) => [v, k]));
+    for (const r of rows) { await pause(report.by); const key = JSON.stringify(r.slice(0, -2)); if (!by.has(key)) by.set(key, []); by.get(key).push([places.get(r.at(-2)), r.at(-1)]); }
+    return [i, by, whole];
+  };
+  const sparks = (groups, given) => Promise.all(query.fields.flatMap((f, i) => f.spark ? [line(f, i, groups, given).catch(e => { if (e.code === 'BUSY') throw e; return [i, new Map(), 0]; })] : [])); // a table without its small lines is still a table
   // A filter on a measure tests the rows that are shown. A total is that of the rows that pass, whatever the measure says of the total itself.
   const passed = applied.tests.length && open.length && { ...applied, tests: [], filters: [...applied.filters, `FILTER(${summarize([...new Set(open.map(i => columnRef(query.fields[i])))], applied.filters, [['z', `IF(${applied.tests.join(' && ')}, 1, 0)`]])}, [z] = 1)`] };
   const level = async groups => {
-    const wanted = rowsDax(bim, query, passed && open.some(i => !groups.includes(i)) ? passed : applied, groups);
+    const given = passed && open.some(i => !groups.includes(i)) ? passed : applied, wanted = rowsDax(bim, query, given, groups);
     if (!wanted) return { rows: [] };
     const [result, drawn] = await Promise.all([run(wanted.dax).catch(e => { if (/interrupt/i.test(e.message) && groups.length) return piecemeal(wanted); throw e; }),
-      sparks(groups).catch(e => { if (e.code === 'BUSY') throw e; return []; })]); // a table without its small lines is still a table
+      sparks(groups, given)]);
     const rows = [], shown = result.rows.slice(0, query.limit);
     if (query.last) shown.reverse();
     for (const r of shown) {
@@ -402,7 +414,7 @@ async function answerOf(report, saved, state = {}, timeout) {
         const from = 'p' + i in raw ? i : groups.find(g => sameField(query.fields[g], f));
         if (from !== undefined && 'p' + from in raw) Object.assign(row, { ['p' + i]: jsonValue(raw['p' + from]), ['t' + i]: formatValue(raw['p' + from], raw['f' + i] ?? f.format) });
       }
-      for (const [i, by] of drawn) row['p' + i] = by.get(JSON.stringify(groups.map(g => row['p' + g]))) ?? null;
+      for (const [i, by, whole] of drawn) { row['p' + i] = by.get(JSON.stringify(groups.map(g => row['p' + g]))) ?? null; if (rows.length >= whole) row['t' + i] = '…'; }
       for (const k in raw) if (k[0] === 'f' && raw[k] !== null) row[k] = raw[k]; // the format this row's value brings along
       for (const i of groups) if ('o' + i in raw) row['o' + i] = jsonValue(raw['o' + i]);
       for (const [i, b] of query.bindings.entries()) if (b.perRow) { await pause(report.by); const v = raw['b' + i]; row['b' + i] = jsonValue(v); if (v !== null && v !== undefined && typeof v !== 'string') row['x' + i] = formatValue(v, b.measure && findMeasure(bim, b.measure)?.formatString); }
@@ -416,5 +428,6 @@ async function answerOf(report, saved, state = {}, timeout) {
   };
   const levels = !view ? query.levels ?? [] : query.totals ? subtotals(query.fields, open, query.totals) : [];
   const [props, main, ...rest] = await Promise.all([Promise.all(once), query.fields.length ? level(open) : { rows: [] }, ...levels.map(level)]);
-  return { ...lasts(), ...(sort && { sort }), props: Object.fromEntries(props.flat()), ...main, ...(rest.length && { levels: rest.map((r, i) => ({ open: levels[i], rows: r.rows })) }), ...(fields && { fields }) };
+  return { ...lasts(), ...(sort && { sort }), props: Object.fromEntries(props.flat()), ...main, ...(rest.length && { levels: rest.map((r, i) => ({ open: levels[i], rows: r.rows, ...(r.more && { more: true }) })) }), ...(fields && { fields }),
+    ...(query.totals && query.sort.some(s => !isGroup(s.field)) && { scattered: true }) }; // a matrix by value: the cells that are left out can be anywhere
 }
