@@ -23,6 +23,14 @@ export const resource = (report, url) => typeof url !== 'string' ? undefined : u
 // What a visual says when the server did not send all its rows, or not all their values: a gap that says nothing looks like a fact.
 export const cutNote = ({ more, lost, rows }, end = 'first', what = 'rows') => [more && `Showing the ${end} ${rows.length.toLocaleString('en-US')} ${what}.`, lost && 'Some values could not be calculated.'].filter(Boolean).join(' ');
 
+// Where cards and buttons stand, as measured in Desktop. orientation 0: a grid, 1: one below the other, 2: side by side.
+// across, down: how many are in view. The others come by scrolling, and the bar takes its own space.
+export function arrange(count, orientation, across, down, gap, { width, height }) {
+  const columns = (orientation === 1 ? 1 : orientation === 2 ? count : Math.min(count, across)) || 1, lines = Math.ceil(count / columns) || 1, beside = Math.min(columns, across) || 1, below = Math.min(lines, down) || 1;
+  const w = (width - (lines > below ? 12 : 0) - gap * (beside - 1)) / beside, h = (height - (columns > beside ? 14 : 0) - gap * (below - 1)) / below;
+  return { columns, w, h, style: { display: 'grid', gap, alignContent: 'start', gridTemplateColumns: `repeat(${columns}, ${w}px)`, gridAutoRows: `${h}px`, overflowX: columns > beside ? 'auto' : 'hidden', overflowY: lines > below ? 'auto' : 'hidden', scrollbarWidth: 'thin' } };
+}
+
 // The picture in a cell. An address on the web is loaded only when the model says that the field holds pictures: otherwise a line of data could make every reader's browser call a server of someone else.
 export const pictureIn = (value, marked, report) => typeof value === 'string' && (/^(data:image\/|\s*<svg)/i.test(value) || (marked && /^https:\/\/\S+$/i.test(value))) ? resource(report, value) : undefined;
 // A picture or the small line of a cell: nothing to put in a tooltip or a table of words.

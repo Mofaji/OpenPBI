@@ -2,7 +2,7 @@
 // All slicers. A choice is a list of rows [[value, ...]], a range { from, to } or a text { contains }.
 import { useEffect, useRef, useState } from 'react';
 import { above, branches, day, dayEnd, dayStart, dayText, period, toggle } from './choice.js';
-import { contrast, cutNote, display, font, INK, pick, pt, radius, resource, SOFT, surface, words } from './style.js';
+import { arrange, contrast, cutNote, display, font, INK, pick, pt, radius, resource, SOFT, surface, words } from './style.js';
 
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const useItems = data => { const at = data.fields.flatMap((f, i) => f.role === 'Values' && !f.closed ? [i] : []); return data.rows.map(r => { const texts = at.map(i => r['t' + i] || '(Blank)'); return { r, value: at.map(i => r['p' + i]), texts, text: texts.join(' › ') }; }); };
@@ -17,12 +17,12 @@ function choose(value, chosen, { singleSelect, strictSingleSelect } = {}, add) {
 
 export function ButtonSlicer({ o, raw, data, chosen, onSelect, area, report }) {
   const [over, setOver] = useState({}), items = useItems(data), list = Array.isArray(chosen) ? chosen : [];
-  const layout = pick(o.layout), shape = pick(o.shapeCustomRectangle), gap = layout.cellPadding ?? 0, label = data.fields.findIndex(f => f.role === 'Label');
-  const down = (layout.orientation ?? 0) === 1, columns = Math.min(items.length || 1, layout.columnCount ?? (down ? 1 : layout.maxTiles ?? 3)), lines = layout.rowCount ?? (down ? Math.min(items.length || 1, layout.maxTiles ?? 3) : 1);
+  const layout = pick(o.layout), shape = pick(o.shapeCustomRectangle), label = data.fields.findIndex(f => f.role === 'Label'), grid = !layout.orientation, most = layout.maxTiles ?? 9;
+  const places = arrange(items.length, layout.orientation ?? 0, grid ? layout.columnCount ?? 3 : most, grid ? layout.rowCount ?? 3 : most, layout.cellPadding ?? 8, area);
   const outline = l => l.lineColor && l.weight === undefined ? { weight: 1, ...l } : l;
-  const fixed = layout.showFixedSize === true && layout.fixedWidth && layout.fixedHeight, w = fixed ? layout.fixedWidth : (area.width - gap * (columns - 1)) / columns, h = fixed ? layout.fixedHeight : (area.height - gap * (lines - 1)) / lines;
+  const fixed = layout.showFixedSize === true && layout.fixedWidth && layout.fixedHeight, w = fixed ? layout.fixedWidth : places.w, h = fixed ? layout.fixedHeight : places.h;
   return (
-    <div className="fill" role="group" style={{ display: 'grid', gap, gridTemplateColumns: fixed ? `repeat(${columns}, ${w}px)` : `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: h, overflow: items.length > columns * lines ? 'auto' : 'hidden' }}>
+    <div className="fill" role="group" style={{ ...places.style, ...(fixed && { gridTemplateColumns: `repeat(${places.columns}, ${w}px)`, gridAutoRows: `${h}px` }) }}>
       {items.map(({ r, value, text }, i) => {
         const on = list.some(c => same(c, value)), state = on ? 'selected' : over[i] ?? 'default', set = s => () => setOver({ [i]: s }), at = { row: r, data };
         const ink = pick(raw.fillCustom, state, at).fillColor, words_ = { ...pick(raw.value, state, at), ...(on && !(raw.value ?? []).some(e => e.id === 'selected' && e.fontColor) && { fontColor: contrast(ink) }) }, l = pick(raw.label, state, at), padding = pick(raw.padding, state, at), image = pick(raw.image, state, at), url = image.show !== false && resource(report, image.image?.image?.url ?? image.image ?? image.imageData), accent = pick(raw.accentBar, state, at);

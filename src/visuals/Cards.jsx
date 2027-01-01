@@ -1,7 +1,7 @@
 'use client';
 // Card, new card and multi-row card.
 import { area as areaShape, curveLinear, curveMonotoneX, curveStep, line as lineShape } from 'd3-shape';
-import { alpha, DASH, display, font, lineHeight, pick, pt, radius, resource, surface, VERTICAL } from './style.js';
+import { alpha, arrange, DASH, display, font, lineHeight, pick, pt, radius, resource, surface, VERTICAL } from './style.js';
 
 const say = (r, i, field, s, blank = '(Blank)', late) => {
   const value = r?.['p' + i];
@@ -18,13 +18,12 @@ export function Card({ v, o, data, theme }) {
     </div>);
 }
 
-// A row of tiles, one for every value.
+// The cards of one visual or of one of its groups, one for every value.
 function Tiles({ cards, width, height, o, raw, data, theme, report, trend }) {
   const own = Object.assign({}, ...(raw.layout ?? []).filter(e => e.id === undefined)), layout = { ...pick(o.layout), cellPadding: 8, ...own }, refsAt = pick(raw.referenceLabelLayout), right = refsAt.position === 'right' && (raw.referenceLabel ?? []).some(e => e.value !== undefined);
-  const gap = layout.cellPadding ?? 0, vertical = (layout.orientation ?? 0) === 1 || layout.style === 'Rows', columns = vertical ? 1 : Math.min(cards.length, layout.columnCount ?? cards.length) || 1, lines = Math.ceil(cards.length / columns) || 1;
-  const w = (width - gap * (columns - 1)) / columns, h = (height - gap * (lines - 1)) / lines;
+  const { columns, w, h, style } = arrange(cards.length, layout.orientation ?? 2, layout.columnCount ?? (layout.orientation === 0 ? 5 : cards.length), layout.rowCount ?? 3, layout.cellPadding ?? 0, { width, height });
   return (
-    <div style={{ width, height, flex: 'none', display: 'grid', gap, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: `${h}px`, overflow: 'hidden' }}>
+    <div style={{ width, height, flex: 'none', ...style }}>
       {cards.map(({ c, r, i }, k) => {
         const at = { col: c, row: r, data }, get = g => pick(raw[g], 'default', at);
         const value = get('value'), label = get('label'), padding = get('padding'), outline = get('outline'), back = get('fillCustom'), image = get('cardImage').show ? get('cardImage') : get('image'), divider = get('divider'), shape = get('shapeCustomRectangle'), accent = get('accentBar');
@@ -76,11 +75,10 @@ export function CardNew(props) {
   if (split < 0) // With a trend line the rows are its points; the callout comes as a row of its own.
     return <Tiles {...props} trend={trend} width={area.width} height={area.height} cards={callouts.map(c => ({ c, r: trend >= 0 ? data.levels?.[0]?.rows[0] ?? data.rows.findLast(r => r['p' + c] !== null) : data.rows[0], i: 0 }))} />;
   // Small multiples: a group of tiles for every value, in a row, in a column or in a grid.
-  const m = pick(o.smallMultiplesLayout), head = pick(o.smallMultiplesHeader), gap = m.cellPadding ?? 12, n = data.rows.length, way = m.orientation ?? 0, size = pt(head.fontSize ?? 12), beside = /Left|Right/.test(m.headerPosition ?? 'Top');
-  const columns = way === 1 ? 1 : Math.min(n, m.columnCount ?? 3) || 1, lines = way === 2 ? 1 : Math.min(Math.ceil(n / columns), m.rowCount ?? 3) || 1, scrolls = way === 2 ? n > columns : Math.ceil(n / columns) > lines;
-  const w = (area.width - gap * (columns - 1) - (scrolls && way !== 2 ? 12 : 0)) / columns, h = (area.height - gap * (lines - 1) - (scrolls && way === 2 ? 14 : 0)) / lines, strip = Math.ceil(size * 1.36) + (beside ? (head.leftMargin ?? 12) - 1 : 8);
+  const m = pick(o.smallMultiplesLayout), head = pick(o.smallMultiplesHeader), size = pt(head.fontSize ?? 12), beside = /Left|Right/.test(m.headerPosition ?? 'Top');
+  const { w, h, style } = arrange(data.rows.length, m.orientation ?? 0, m.columnCount ?? 3, m.rowCount ?? 3, m.cellPadding ?? 12, area), strip = Math.ceil(size * 1.36) + (beside ? (head.leftMargin ?? 12) - 1 : 8);
   return (
-    <div className="fill" style={{ display: 'grid', gap, alignContent: 'start', overflowX: way === 2 ? 'auto' : 'hidden', overflowY: way === 2 ? 'hidden' : 'auto', gridTemplateRows: way === 2 ? `${h}px` : undefined, gridAutoRows: `${h}px`, ...(way === 2 ? { gridAutoFlow: 'column', gridAutoColumns: `${w}px` } : { gridTemplateColumns: `repeat(${columns}, ${w}px)` }) }}>
+    <div className="fill" style={style}>
       {data.rows.map((r, i) => (
         <div key={i} data-i={i} style={{ display: 'flex', minWidth: 0, flexDirection: { Left: 'row', Right: 'row-reverse', Bottom: 'column-reverse' }[m.headerPosition] ?? 'column' }}>
           <div style={{ flex: 'none', [beside ? 'width' : 'height']: strip, display: 'flex', alignItems: 'center', justifyContent: beside ? 'flex-start' : { center: 'center', right: 'flex-end' }[head.horizontalAlignment] ?? 'flex-start', ...(!beside && { paddingLeft: head.leftMargin ?? 12 }), fontFamily: font(head.fontFamily), fontSize: size, fontWeight: head.bold ? 700 : 400, color: head.fontColor, background: head.backgroundShow ? head.backgroundColor : undefined }}>

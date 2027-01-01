@@ -309,3 +309,27 @@ test('a small line that was not loaded says so below the table', () => {
   assert.deepEqual([said('Table', false), said('Table', false, '…'), said('Table', true, '…'), said('Table', true)], [[1, 0, undefined], [1, 1, lost], [1, 1, 'Showing the first 2 rows. ' + lost], [1, 0, 'Showing the first 2 rows.']]);
   assert.deepEqual([said('Matrix', false), said('Matrix', false, '…'), said('Matrix', true, '…')], [[1, 0, undefined], [1, 1, lost], [1, 1, 'Showing the first 2 values. ' + lost]]);
 });
+
+test('cards and buttons stand as in Desktop', () => {
+  // How many stand side by side and one below the other, and how the others come into view.
+  const stand = (name, layout, n) => {
+    const at = Array.from({ length: n }, (_, i) => i), data = name === 'CardNew' ? { fields: at.map(i => ({ role: 'Data', label: 'M' + i })), rows: [Object.fromEntries(at.flatMap(i => [['p' + i, i], ['t' + i, 'n']]))] } : { fields: [{ role: 'Values', label: 'Month', type: 'string' }], rows: at.map(i => ({ p0: 'M' + i, t0: 'M' + i })) };
+    const css = Object.fromEntries(/style="([^"]*grid-template-columns[^"]*)"/.exec(draw(name, data, { o: { layout: [layout] } }))[1].split(';').map(x => x.split(':'))), gap = layout.cellPadding ?? 8, side = css['overflow-x'] === 'auto', down = css['overflow-y'] === 'auto', [, all, wide] = /repeat\((\d+), ?(?:([\d.]+)px)?/.exec(css['grid-template-columns']);
+    return [wide ? Math.round((320 - 12 * down + gap) / (wide * 1 + gap)) : Number(all), Math.round((300 - 14 * side + gap) / (parseFloat(css['grid-auto-rows']) + gap)), side ? 'side' : down ? 'down' : ''];
+  };
+  // Measured in Power BI Desktop: number of cards, orientation, columnCount, rowCount, maxTiles, and what it draws.
+  for (const [n, orientation, columnCount, rowCount, maxTiles, ...drawn] of [
+    [5, , , , , 5, 1, ''], [5, 0, , , , 5, 1, ''], [5, 2, , , , 5, 1, ''], [5, , 5, 1, , 5, 1, ''], [5, , 2, , , 2, 1, 'side'], [5, , , 2, , 5, 1, ''],
+    [5, 1, 5, 1, 5, 1, 1, 'down'], [5, 1, , , , 1, 3, 'down'], [5, 1, , , 5, 1, 3, 'down'], [5, 1, 2, , , 1, 3, 'down'], [5, 1, , 2, , 1, 2, 'down'], [5, 2, , , 2, 5, 1, ''], [5, 2, 2, 1, , 2, 1, 'side'], [5, 0, 3, 2, , 3, 2, ''], [5, 0, 2, 1, , 2, 1, 'down'],
+    [8, , , , , 8, 1, ''], [8, 0, , , , 5, 2, ''], [8, 0, 3, , , 3, 3, ''], [8, 0, , 2, , 5, 2, ''], [8, 1, , , , 1, 3, 'down'], [8, 2, 3, , , 3, 1, 'side'], [8, 2, , 2, , 8, 1, ''],
+    [2, 1, , , , 1, 2, ''], [2, 1, , 3, , 1, 2, ''], [2, 1, , 1, , 1, 1, 'down'], [2, 0, , , , 2, 1, ''], [2, 0, 5, 1, , 2, 1, ''], [2, 0, 1, 1, , 1, 1, 'down'], [2, 2, 5, 1, , 2, 1, ''],
+  ]) assert.deepEqual(stand('CardNew', { orientation, columnCount, rowCount, maxTiles }, n), drawn, `${n} cards, ${[orientation, columnCount, rowCount, maxTiles]}`);
+  assert.deepEqual(stand('CardNew', { style: 'Rows' }, 5), [5, 1, ''], 'the style changes nothing');
+  // The same for twelve buttons.
+  for (const [orientation, columnCount, rowCount, maxTiles, ...drawn] of [
+    [, , , , 3, 3, 'down'], [, , , 3, 3, 3, 'down'], [, 4, 1, 3, 4, 1, 'down'], [0, , , , 3, 3, 'down'], [0, , , 5, 3, 3, 'down'], [0, 3, 2, , 3, 2, 'down'],
+    [1, , , , 1, 9, 'down'], [1, , , 3, 1, 3, 'down'], [1, 2, 3, , 1, 9, 'down'], [1, 1, 5, 3, 1, 3, 'down'], [1, 5, 1, 5, 1, 5, 'down'],
+    [2, , , , 9, 1, 'side'], [2, , , 5, 5, 1, 'side'], [2, 5, 1, , 9, 1, 'side'], [2, 3, 1, 3, 3, 1, 'side'], [2, , , 2, 2, 1, 'side'],
+  ]) assert.deepEqual(stand('ButtonSlicer', { orientation, columnCount, rowCount, maxTiles }, 12), drawn, `buttons, ${[orientation, columnCount, rowCount, maxTiles]}`);
+  assert.deepEqual(stand('ButtonSlicer', { maxTiles: 3, columnCount: 5, rowCount: 1, cellPadding: 4 }, 4), [4, 1, ''], 'fewer buttons than places fill the space');
+});
