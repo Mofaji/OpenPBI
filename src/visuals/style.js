@@ -84,8 +84,8 @@ export function fill(value, data, row) {
 }
 
 export const same = (a, b) => a === b || (typeof a === 'string' && typeof b === 'string' && a.slice(0, 19) === b.slice(0, 19) && /^\d{4}-\d\d-\d\dT/.test(a));
-// Two row colours that take turns also run through the row headers of a matrix, and win over the colour of their own.
-export const takesTurns = values => values.bandedRowHeaders !== false && values.backColorPrimary !== values.backColorSecondary;
+// Two colours that take turns from row to row also run through the row headers of a matrix, and win over the colour of their own.
+export const takesTurns = (values, name = 'backColor') => values.bandedRowHeaders !== false && values[name + 'Primary'] !== values[name + 'Secondary'];
 // One format group for a state, a field and a data row: general entries first, the most specific last.
 export function pick(list = [], state, { col, row, data } = {}) {
   const rank = e => (e.match ? 4 : 0) + (e.col !== undefined ? 2 : 0) + (e.id === undefined ? 0 : e.id === 'default' ? 0.25 : 0.5);

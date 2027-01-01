@@ -202,7 +202,7 @@ export function loadDefinition(root, model) {
     server, resources, renamed, packages: Object.fromEntries(Object.entries(packages).map(([guid, p]) => [guid, p.file])),
     browser: {
       landing: landingPageName ?? activePageName ?? pageOrder[0],
-      theme: { background: theme.colors.background, foreground: theme.colors.foreground, soft: theme.colors.foregroundNeutralSecondary, tableAccent: theme.colors.tableAccent, good: theme.colors.good, bad: theme.colors.bad, minimum: theme.colors.minimum, center: theme.colors.center, maximum: theme.colors.maximum, dataColors: theme.dataColors, text: theme.textClasses, ...(theme.classic && { classic: true }) },
+      theme: { background: theme.colors.background, foreground: theme.colors.foreground, soft: theme.colors.foregroundNeutralSecondary, tableAccent: theme.colors.tableAccent, good: theme.colors.good, bad: theme.colors.bad, minimum: theme.colors.minimum, center: theme.colors.center, maximum: theme.colors.maximum, dataColors: theme.dataColors, text: theme.text, ...(theme.classic && { classic: true }) },
       pages, bookmarks: loadBookmarks(path.join(definition, 'bookmarks'), slicerKeys, model),
     },
   };
@@ -273,8 +273,62 @@ function loadResources(root, report) {
   return files;
 }
 
-// The tiles of a slicer in the older themes, measured: Desktop has these defaults in no theme file. They name a state, so they win over settings of the report that name none.
-const TILES = colors => ({ value: [{ $id: 'default', fontSize: 13, fontColor: colors.foreground }], fillCustom: [{ $id: 'default', fillColor: colors.background }], outline: [{ $id: 'default', lineColor: '#B3B0AD', weight: 1 }], image: [{ $id: 'default', show: false }] });
+// The text classes of a theme. What it leaves out follows from its main classes, as measured: the light ones have the quiet colour of the theme, whatever colour its labels have.
+function completed({ title, label, ...others }, quiet) {
+  const of = (main, times = 1, more) => ({ ...main, fontSize: Math.round(main.fontSize * times * 100) / 100, ...more }), light = { color: quiet };
+  const all = { title, label, largeTitle: of(title, 7 / 6), largeLabel: of(label, 1.2), smallLabel: of(label, 0.9), boldLabel: label, lightLabel: of(label, 1, light), largeLightLabel: of(label, 1.2, light), smallLightLabel: of(label, 0.9, light) };
+  return Object.fromEntries([...new Set([...Object.keys(all), ...Object.keys(others)])].map(k => [k, { ...all[k], ...others[k] }]));
+}
+
+// Which class Desktop takes for which text of a visual, as measured: the format group, the class, and how the group calls the size, the letters and the colour. '' = not from the class.
+// This is the weakest of all looks: the styles of every theme win over it.
+const AXIS = name => [[name, 'smallLightLabel', 'fontSize', 'fontFamily', 'labelColor'], [name, 'title', 'titleFontSize', 'titleFontFamily', 'titleColor']];
+const LEGEND = ['legend', 'lightLabel', 'fontSize', 'fontFamily', 'labelColor'], LABELS = ['labels', 'smallLightLabel'], GREY = ['labels', 'smallLightLabel', 'fontSize', 'fontFamily', ''];
+const SECOND = ['secFontSize', 'secFontFamily', 'secLabelColor'], CHART = [...AXIS('categoryAxis'), ...AXIS('valueAxis'), ...['valueAxis', 'y2Axis'].flatMap(g => [[g, 'smallLightLabel', ...SECOND], [g, 'title', 'secTitleFontSize', 'secTitleFontFamily', 'secTitleColor']]),
+  LEGEND, ['subheader', 'title', 'fontSize', 'fontFamily', 'fontColor'], ['totals', 'smallLightLabel'], ['seriesLabels', 'smallLightLabel', 'fontSize', 'fontFamily', 'seriesColor'], ['categoryLabels', 'smallLightLabel']];
+// Tables keep the text colour of the theme. Totals are as large as the values, unless the theme has letters of its own for what is bold.
+const TABLE = (texts, totals) => [...texts.map(g => [g, 'label', 'fontSize', 'fontFamily', '']), ...totals.map(g => [g, 'boldLabel', 'fontSize', 'fontFamily', 'fontColor', 'label'])];
+const LETTERS = {
+  ...Object.fromEntries(['barChart', 'clusteredBarChart', 'columnChart', 'clusteredColumnChart', 'hundredPercentStackedBarChart', 'hundredPercentStackedColumnChart', 'lineClusteredColumnComboChart', 'lineStackedColumnComboChart', 'scatterChart'].map(t => [t, [...CHART, GREY]])), // on a bar a label has the colour that can be read there
+  ...Object.fromEntries(['lineChart', 'areaChart', 'stackedAreaChart', 'hundredPercentStackedAreaChart', 'ribbonChart', 'waterfallChart'].map(t => [t, [...CHART, LABELS]])),
+  pieChart: [LEGEND, GREY], donutChart: [LEGEND, GREY, ['centerValue', 'callout']], funnel: [['categoryAxis', 'lightLabel'], ['percentBarLabel', 'lightLabel'], GREY], treemap: [LEGEND, ['categoryLabels', 'label', 'fontSize', 'fontFamily', ''], GREY],
+  gauge: [['labels', 'largeLightLabel'], ['target', 'largeLightLabel'], ['calloutValue', 'largeLightLabel', '', '', 'color']],
+  kpi: [['indicator', 'callout', 'fontSize', 'fontFamily', ''], ['goals', 'largeLabel', 'fontSize', 'fontFamily', 'goalFontColor'], ['lastDate', 'smallLabel', 'fontSize', 'lastDateFontFamily', 'lastDateFontColor']],
+  card: [['labels', 'callout'], ['categoryLabels', 'largeLightLabel']], multiRowCard: [['cardTitle', 'title', 'fontSize', 'fontFamily', ''], ['dataLabels', 'largeLabel'], ['categoryLabels', 'largeLightLabel']],
+  tableEx: TABLE(['values', 'columnHeaders'], ['total']), pivotTable: TABLE(['values', 'columnHeaders', 'rowHeaders'], ['rowTotal', 'columnTotal', 'subTotals']),
+};
+// unlike: a class whose size and letters are not worth saying again.
+function lettersOf(type, text) {
+  const out = {};
+  for (const [group, of, size = 'fontSize', face = 'fontFamily', color = 'color', unlike] of LETTERS[type] ?? []) {
+    const { fontSize, fontFace, ...look } = text[of], other = text[unlike];
+    Object.assign(out[group] ??= {}, size && fontSize !== other?.fontSize && { [size]: fontSize }, face && fontFace !== other?.fontFace && { [face]: fontFace }, color && { [color]: look.color });
+  }
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [v]]));
+}
+
+// The looks that Desktop has in its own code and in no theme file, all of them measured: the styles of tables, and the tiles of a slicer in the themes before Fluent2. Every theme wins over them.
+function builtIn({ foreground: ink, background: paper, foregroundNeutralSecondary: soft, foregroundNeutralLight, backgroundLight, backgroundNeutral }, [first], text, classic) {
+  const over = transparency => blend(ink, transparency, paper), light = { fontColor: ink, backColor: paper }, dark = { fontColor: paper, backColor: ink }, quiet = { fontColor: soft, backColor: paper }, turns = { fontColorPrimary: paper, fontColorSecondary: ink };
+  const one = { backColorPrimary: paper, backColorSecondary: paper }, flashy = { backColorPrimary: blend(first, 60, paper), backColorSecondary: blend(first, 20, paper) };
+  const lines = color => ({ gridHorizontalColor: color, gridVerticalColor: color }), style = (rowPadding, head, side, end, values, grid) => { const ends = [{ ...end, applyToHeaders: end === dark }]; return { grid: [{ rowPadding, ...grid }], columnHeaders: [head], rowHeaders: [side], total: [end], rowTotal: ends, columnTotal: ends, values: [values] }; };
+  const tables = lined => ({ // lined: with lines between the rows where the style does not say so
+    '*': { grid: [{ rowPadding: 1, gridHorizontal: lined, ...lines(over(88)) }], columnHeaders: [light], rowHeaders: [light], values: [{ fontColorPrimary: ink, fontColorSecondary: ink, backColorPrimary: paper, backColorSecondary: over(92) }] },
+    None: style(0, quiet, quiet, light, one, { ...lines(foregroundNeutralLight ?? backgroundLight), outlineColor: backgroundNeutral }),
+    Minimal: style(3, light, light, light, one, { gridHorizontal: true }),
+    BoldHeader: style(3, dark, dark, light, one, { gridHorizontal: true }),
+    AlternatingRows: style(3, dark, light, dark, {}, { gridHorizontal: true }),
+    AlternatingRowsNew: style(3, dark, light, dark, {}, { gridHorizontal: true }),
+    ContrastAlternatingRows: { ...style(3, dark, { ...light, ...turns }, dark, { ...turns, backColorPrimary: over(25), backColorSecondary: over(75) }, { gridHorizontal: true }), subTotals: [turns] },
+    FlashyRows: style(3, light, light, light, flashy, { gridHorizontal: false, outlineColor: ink }),
+    BoldHeaderFlashyRows: style(3, dark, light, dark, flashy, { gridHorizontal: false, outlineColor: paper }),
+    Sparse: style(6, dark, dark, dark, one, { gridHorizontal: false }),
+    Condensed: style(0, dark, dark, dark, one, { gridHorizontal: true, gridVertical: true, ...lines(over(80)) }),
+  });
+  // The tiles of a slicer. They name a state, so they win over settings of the report that name none.
+  const tiles = { value: [{ $id: 'default', fontSize: text.title.fontSize, fontColor: ink }], fillCustom: [{ $id: 'default', fillColor: paper }], outline: [{ $id: 'default', lineColor: '#B3B0AD', weight: 1 }], image: [{ $id: 'default', show: false }] };
+  return { tableEx: tables(true), pivotTable: tables(false), ...(classic && { advancedSlicerVisual: { '*': tiles } }) };
+}
 function loadTheme(root, report) {
   const { baseTheme, customTheme } = report.themeCollection ?? {};
   const find = t => {
@@ -288,12 +342,13 @@ function loadTheme(root, report) {
   // Desktop's own theme asks for the total inside a donut, but Desktop draws it only when the visual itself asks for it.
   delete saved?.visualStyles?.donutChart?.['*']?.centerValue;
   const files = [!saved?.visualStyles && ours, saved, find(customTheme) && read(find(customTheme))].filter(Boolean);
-  const colors = {}, textClasses = {};
+  const colors = {}, textClasses = structuredClone(ours.textClasses);
   for (const f of files) {
     for (const [k, v] of Object.entries(f)) if (typeof v === 'string' && v.startsWith('#')) colors[k] = v;
     for (const [k, v] of Object.entries(f.textClasses ?? {})) textClasses[k] = { ...textClasses[k], ...v };
   }
-  return { classic, colors, textClasses, dataColors: files.findLast(f => f.dataColors)?.dataColors ?? [], styles: [...(classic ? [{ ...(textClasses.label?.fontSize && { '*': { '*': { legend: [{ fontSize: textClasses.label.fontSize }] } } }), advancedSlicerVisual: { '*': TILES(colors) } }] : []), ...files.map(f => f.visualStyles ?? {})] };
+  const text = completed(textClasses, colors.foregroundNeutralSecondary), dataColors = files.findLast(f => f.dataColors)?.dataColors ?? [];
+  return { classic, colors, text, dataColors, styles: [builtIn({ ...ours, ...colors }, dataColors.length ? dataColors : ours.dataColors, text, classic), ...files.map(f => f.visualStyles ?? {})] };
 }
 
 const isGroup = f => !f.measure && !f.aggregate;
@@ -430,7 +485,10 @@ function readVisual(v, theme, model, packages) {
     return { ...(selector?.id !== undefined && { id: stateId(selector.id) }), ...(selector?.order !== undefined && { order: selector.order }), ...(col !== undefined && { col }), ...(points.some(d => d.dataViewWildcard?.matchingOption === 1) && { only: 'values' }),
       ...(Object.keys(match).length && { match }), ...Object.fromEntries(Object.entries(properties ?? {}).filter(([k]) => k !== 'filter').map(([k, p]) => [k, plain(p, theme, onField, k)])) };
   }).filter(Boolean);
-  const themed = (name, all) => theme.styles.flatMap(s => [all && s['*']?.['*'], s[visualType]?.['*']]).flatMap(s => s?.[name] ?? [])
+  // A theme can hold several styles for a visual and name the usual one; the visual can name another. The style of a weaker theme loses against the general looks of a stronger one.
+  let style;
+  const letters = lettersOf(type, theme.text), layers = all => theme.styles.flatMap(s => [all && s['*']?.['*'], s[visualType]?.['*'], style && s[visualType]?.[style]]);
+  const themed = (name, all) => [data && letters, ...layers(all)].flatMap(s => s?.[name] ?? [])
     .map(({ $id, ...properties }) => ({ ...($id && { id: stateId($id) }), ...plain(properties, theme) }));
   const merged = (name, own, all = true) => {
     const out = [];
@@ -440,6 +498,9 @@ function readVisual(v, theme, model, packages) {
     }
     return out;
   };
+
+  const { name: named } = Object.assign({}, ...merged('stylePreset', visualContainerObjects.stylePreset));
+  style = named === '' ? 'None' : named;
 
   browser.box = {};
   for (const name of CONTAINER) {
@@ -458,8 +519,8 @@ function readVisual(v, theme, model, packages) {
     browser.fields = fields.map(publicField);
   } else if (known && !unsupported) {
     // All format groups the report sets, and the theme's groups for this visual. The theme's general groups matter only to charts and tables.
-    const names = new Set([...Object.keys(objects), ...theme.styles.flatMap(s => [...Object.keys(s[visualType]?.['*'] ?? {}), ...(data ? Object.keys(s['*']?.['*'] ?? {}) : [])])]);
-    for (const skip of ['*', 'outspacePane', 'filterCard', 'visualHeader', ...CONTAINER.filter(c => !(c in objects) && !theme.styles.some(s => s[visualType]?.['*']?.[c]?.some(e => e.$id)))]) names.delete(skip);
+    const names = new Set([...Object.keys(objects), ...Object.keys(letters), ...layers(!!data).flatMap(s => Object.keys(s || {}))]);
+    for (const skip of ['*', 'outspacePane', 'filterCard', 'visualHeader', 'stylePreset', ...CONTAINER.filter(c => !(c in objects) && !theme.styles.some(s => s[visualType]?.['*']?.[c]?.some(e => e.$id)))]) names.delete(skip);
     browser.o = {};
     for (const name of names) {
       const list = merged(name, objects[name], !!data && !CONTAINER.includes(name)).filter(e => Object.keys(e).length);

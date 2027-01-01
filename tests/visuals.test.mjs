@@ -152,7 +152,7 @@ test('the totals of a matrix', () => {
 
 test('the row headers of a matrix take the row colours only when two colours take turns', () => {
   const two = { backColorPrimary: '#ffffff', backColorSecondary: '#f7f9f4' };
-  assert.deepEqual([two, { ...two, bandedRowHeaders: false }, { ...two, backColorSecondary: '#ffffff' }, {}].map(takesTurns), [true, false, false, false]);
+  assert.deepEqual([two, { ...two, bandedRowHeaders: false }, { ...two, backColorSecondary: '#ffffff' }, {}].map(v => takesTurns(v)), [true, false, false, false]);
 });
 
 test('a value keeps its colour under every filter, for each report by itself', () => {
@@ -391,6 +391,57 @@ test('the rows of a matrix: names of open groups are bold, and only the last tot
   const inFoot = o => /<tfoot/.test(draw('Matrix', data, { o }));
   assert.deepEqual([inFoot({}), inFoot({ general: [{ layout: 'Tabular' }] })], [true, false]);
   assert.deepEqual(rows({ general: [{ layout: 'Tabular' }] }).map(r => r.map(c => c.replace(/ @5$/, ''))), [['*Ana @23', 'New', '600'], ['', 'Old', '400'], ['', '*Total', '*1000'], ['*Ben @23', 'New', '702'], ['', '*Total', '*702'], ['*Total @23', '', '*1702']]);
+});
+
+// Every cell of a drawn table as [text, colour, ground], one list for every line.
+const paintOf = html => [...html.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(([, tr]) => [...tr.matchAll(/<(t[hd])([^>]*)>(.*?)<\/\1>/gs)].map(([, , about, inner]) => [inner.replace(/<button.*?<\/button>|<[^>]*>/g, ''), ...['color', 'background'].map(k => new RegExp(`[;"]${k}:([^;"]+)`).exec(about)?.[1] ?? '-')].join(' ')));
+// Branches with kinds on the rows, sizes on the columns: the amounts and the sums of every level.
+const summed = list => {
+  const level = (rows, columns) => ({ open: [...[0, 1].slice(0, rows), ...[2].slice(0, columns)], rows: [...Map.groupBy(list, x => JSON.stringify([x.slice(0, rows), x.slice(2, 2 + columns)])).values()].map(group => ({ ...Object.fromEntries([...[0, 1].slice(0, rows), ...[2].slice(0, columns)].flatMap(i => [['p' + i, group[0][i]], ['t' + i, group[0][i]]])), p3: 1, t3: String(group.reduce((s, x) => s + x[3], 0)) })) });
+  const [all, ...levels] = [[2, 1], [2, 0], [1, 1], [1, 0], [0, 1], [0, 0]].map(x => level(...x));
+  return { fields: ['Rows', 'Rows', 'Columns'].map((role, i) => ({ role, label: ['Branch', 'Kind', 'Size'][i], type: 'string', active: true })).concat({ role: 'Values', label: 'Amount' }), rows: all.rows, levels };
+};
+
+test('a table shows the colours of its groups where Desktop shows them', () => {
+  const cell = (month, n) => ({ p0: month, t0: month, p1: n, t1: String(n) }), data = { fields: [{ role: 'Values', label: 'Month', type: 'string' }, { role: 'Values', label: 'Amount' }], rows: [cell('Jan', 1), cell('Feb', 2)], levels: [{ open: [], rows: [{ p1: 3, t1: '3' }] }] };
+  const o = { columnHeaders: [{ fontColor: '#h', backColor: '#H' }], values: [{ fontColor: '#no', backColor: '#NO', fontColorPrimary: '#a', fontColorSecondary: '#b', backColorPrimary: '#A', backColorSecondary: '#B' }], total: [{ fontColor: '#t' }] };
+  assert.deepEqual(paintOf(draw('Table', data, { o })), [['Month #h #H', 'Amount #h #H'], ['Jan #a #A', '1 #a #A'], ['Feb #b #B', '2 #b #B'], ['Total #t -', '3 #t -']], 'the ground of the rows is not that of the total');
+  assert.deepEqual(paintOf(draw('Table', data, { o: { total: [{ backColor: '#T' }] } })), [['Month - -', 'Amount - -'], ['Jan - -', '1 - -'], ['Feb - -', '2 - -'], ['Total - #T', '3 - #T']], 'nothing is invented');
+});
+
+test('a matrix shows the colours of its groups where Desktop shows them', () => {
+  const data = summed([['Ana', 'New', 'L', 1], ['Ana', 'Old', 'L', 2], ['Ben', 'New', 'L', 4]]), colours = (fontColor, backColor, more) => [{ fontColor, backColor, ...more }], rows = o => paintOf(draw('Matrix', data, { o })).slice(1);
+  const values = [{ fontColor: '#no', fontColorPrimary: '#a', fontColorSecondary: '#b', backColorPrimary: '#A', backColorSecondary: '#B' }], text = { rowHeaders: colours('#n', '#N'), subTotals: colours('#s'), rowTotal: colours('#r'), columnTotal: colours('#c') };
+  // Two colours in turns: also below the names and the totals. The names of groups keep the colour of the row headers.
+  assert.deepEqual(rows({ ...text, values }), [['Ana #n #A', '3 #s #A', '3 #c #A'], ['New #b #B', '1 #b #B', '1 #c #B'], ['Old #a #A', '2 #a #A', '2 #c #A'], ['Ben #n #B', '4 #s #B', '4 #c #B'], ['New #a #A', '4 #a #A', '4 #c #A'], ['Total #n #A', '7 #r #A', '7 #c #A']]);
+  // A ground of their own for the totals: then the names of groups and of the total have that of the row headers.
+  const totals = { ...text, values, subTotals: colours('#s', '#S'), rowTotal: colours('#r', '#R'), columnTotal: colours('#c', '#C') };
+  assert.deepEqual(rows(totals), [['Ana #n #N', '3 #s #S', '3 #c #C'], ['New #b #B', '1 #b #B', '1 #c #C'], ['Old #a #A', '2 #a #A', '2 #c #C'], ['Ben #n #N', '4 #s #S', '4 #c #C'], ['New #a #A', '4 #a #A', '4 #c #C'], ['Total #n #N', '7 #r #R', '7 #c #C']]);
+  // The ground of the totals of groups is also that of the last row and the last column, where these have none.
+  assert.deepEqual(rows({ ...text, values, subTotals: colours('#s', '#S') }).map(r => r.join()), ['Ana #n #N,3 #s #S,3 #c #S', 'New #b #B,1 #b #B,1 #c #S', 'Old #a #A,2 #a #A,2 #c #S', 'Ben #n #N,4 #s #S,4 #c #S', 'New #a #A,4 #a #A,4 #c #S', 'Total #n #N,7 #r #S,7 #c #S']);
+  // The names of the two totals take their colours only when the report asks for it.
+  const named = paintOf(draw('Matrix', data, { o: { ...totals, columnHeaders: colours('#h', '#H'), rowTotal: colours('#r', '#R', { applyToHeaders: true }), columnTotal: colours('#c', '#C', { applyToHeaders: true }) } }));
+  assert.deepEqual([named[0], named.at(-1)], [['Branch #h #H', 'L #h #H', 'Total #c #C'], ['Total #r #R', '7 #r #R', '7 #c #C']]);
+  // One colour for all rows: the names keep the colours of the row headers. Different letters are enough to take turns.
+  const one = more => rows({ ...text, values: [{ ...values[0], backColorSecondary: '#A', ...more }] }).slice(0, 2).map(r => r[0]);
+  assert.deepEqual([one({ fontColorSecondary: '#a' }), one({}), one({ bandedRowHeaders: false })], [['Ana #n #N', 'New #n #N'], ['Ana #n #N', 'New #b #N'], ['Ana #n #N', 'New #n #N']]);
+  // A style can give names and totals of groups two colours in turns as well.
+  const turns = [{ fontColorPrimary: '#x', fontColorSecondary: '#y' }];
+  assert.deepEqual(rows({ values, rowHeaders: turns, subTotals: turns }).slice(0, 4).map(r => r.slice(0, 2).join()), ['Ana #x #A,3 #x #A', 'New #b #B,1 #b #B', 'Old #a #A,2 #a #A', 'Ben #y #B,4 #y #B']);
+});
+
+test('in the tabular layout only the names beside the values have the colours of the rows', () => {
+  const o = { general: [{ layout: 'Tabular' }], values: [{ fontColorPrimary: '#a', fontColorSecondary: '#b', backColorPrimary: '#A', backColorSecondary: '#B' }], rowHeaders: [{ fontColor: '#n', backColor: '#N' }] }, list = [['Ana', 'New', 'L', 1], ['Ana', 'Old', 'L', 2]];
+  assert.deepEqual(paintOf(draw('Matrix', summed(list), { o })).slice(1).map(r => r.slice(0, 3)), [['Ana #n #N', 'New #a #A', '1 #a #A'], [' #n #N', 'Old #b #B', '2 #b #B'], [' #n #N', 'Total #n #A', '3 - #A'], ['Total #n #N', ' #n #A', '3 - #A']]);
+  const onRows = paintOf(draw('Matrix', branches_(), { o: { ...o, values: [{ ...o.values[0], valuesOnRow: true }] } })).slice(1, 3).map(r => r.slice(0, 4));
+  assert.deepEqual(onRows, [['Ana #n #N', 'New #n #N', 'Amount #a #A', '600 #a #A'], [' #n #N', ' #n #N', 'Rate #b #B', '180% #b #B']]);
+});
+
+test('the totals of groups have the name that the report gives them', () => {
+  const said = o => linesOf(draw('Matrix', summed([['Ana', 'New', 'L', 1], ['Ana', 'Old', 'L', 2]]), { o })).map(r => r.join()).filter(r => /^\*?(Sum|Total)/.test(r) || /All/.test(r));
+  const named = { rowSubtotalsLabel: 'Sum', columnSubtotalsLabel: 'All', rowSubtotalsPosition: 'Bottom' };
+  assert.deepEqual(said({ subTotals: [named] }), ['Branch,L,*All', '*Sum,*3,*3', '*Sum,*3,*3']);
+  assert.deepEqual(said({ subTotals: [named], general: [{ layout: 'Tabular' }] }).slice(0, 1), ['Branch,Kind,L,*All']);
 });
 
 test('values on the rows of a matrix stand below the name of their group, as in Desktop', () => {

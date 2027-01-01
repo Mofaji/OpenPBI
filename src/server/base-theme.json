@@ -441,6 +441,209 @@
       "show": true
      }
     ]
+   },
+   "None": {
+    "columnHeaders": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "values": [
+     {
+      "backColorSecondary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      },
+      "backColorPrimary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "total": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ]
+   },
+   "None sparse": {
+    "columnHeaders": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "grid": [
+     {
+      "rowPadding": 0
+     }
+    ],
+    "values": [
+     {
+      "backColorSecondary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      },
+      "backColorPrimary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "total": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ]
+   },
+   "None condensed": {
+    "columnHeaders": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "grid": [
+     {
+      "rowPadding": 8
+     }
+    ],
+    "values": [
+     {
+      "backColorSecondary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      },
+      "backColorPrimary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "total": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ]
+   },
+   "Minimal": {
+    "values": [
+     {
+      "backColorSecondary": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ],
+    "grid": [
+     {
+      "gridHorizontal": true,
+      "gridHorizontalColor": {
+       "solid": {
+        "color": "#E0E0E0"
+       }
+      },
+      "gridHorizontalWeight": 1
+     }
+    ]
+   },
+   "Sparse": {
+    "grid": [
+     {
+      "rowPadding": 8
+     }
+    ],
+    "total": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ]
+   },
+   "Condensed": {
+    "grid": [
+     {
+      "rowPadding": 0,
+      "gridHorizontal": true,
+      "gridHorizontalColor": {
+       "solid": {
+        "color": "backgroundDark"
+       }
+      },
+      "gridHorizontalWeight": 1
+     }
+    ],
+    "total": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ]
    }
   },
   "pivotTable": {
@@ -480,6 +683,529 @@
      {
       "showExpandCollapseButtons": true,
       "legacyStyleDisabled": true
+     }
+    ]
+   },
+   "None": {
+    "columnHeaders": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "rowHeaders": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "values": [
+     {
+      "backColorSecondary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      },
+      "backColorPrimary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "total": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "rowTotal": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "columnTotal": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "subTotals": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ]
+   },
+   "None sparse": {
+    "grid": [
+     {
+      "rowPadding": 8
+     }
+    ],
+    "columnHeaders": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "rowHeaders": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "values": [
+     {
+      "backColorSecondary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      },
+      "backColorPrimary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "total": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "rowTotal": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "columnTotal": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "subTotals": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ]
+   },
+   "None condensed": {
+    "grid": [
+     {
+      "rowPadding": 0
+     }
+    ],
+    "columnHeaders": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "rowHeaders": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "values": [
+     {
+      "backColorSecondary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      },
+      "backColorPrimary": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "total": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "rowTotal": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "columnTotal": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ],
+    "subTotals": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "#FFFFFF00"
+       }
+      }
+     }
+    ]
+   },
+   "Minimal": {
+    "values": [
+     {
+      "backColorSecondary": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ],
+    "grid": [
+     {
+      "gridHorizontal": true,
+      "gridHorizontalColor": {
+       "solid": {
+        "color": "#E0E0E0"
+       }
+      },
+      "gridHorizontalWeight": 1
+     }
+    ]
+   },
+   "Sparse": {
+    "values": [
+     {
+      "bandedRowHeaders": false,
+      "backColorPrimary": {
+       "solid": {
+        "color": "background"
+       }
+      },
+      "backColorSecondary": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ],
+    "grid": [
+     {
+      "rowPadding": 8
+     }
+    ],
+    "rowHeaders": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "background"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "fontColorPrimary": {
+       "solid": {
+        "color": "background"
+       }
+      },
+      "fontColorSecondary": {
+       "solid": {
+        "color": "background"
+       }
+      },
+      "backColorPrimary": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColorSecondary": {
+       "solid": {
+        "color": "foreground"
+       }
+      }
+     }
+    ],
+    "columnTotal": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ],
+    "rowTotal": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ],
+    "total": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ],
+    "subTotals": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ]
+   },
+   "Condensed": {
+    "values": [
+     {
+      "bandedRowHeaders": false
+     }
+    ],
+    "grid": [
+     {
+      "rowPadding": 0,
+      "gridHorizontal": true,
+      "gridHorizontalColor": {
+       "solid": {
+        "color": "backgroundDark"
+       }
+      },
+      "gridHorizontalWeight": 1
+     }
+    ],
+    "rowHeaders": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "background"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "fontColorPrimary": {
+       "solid": {
+        "color": "background"
+       }
+      },
+      "fontColorSecondary": {
+       "solid": {
+        "color": "background"
+       }
+      },
+      "backColorPrimary": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColorSecondary": {
+       "solid": {
+        "color": "foreground"
+       }
+      }
+     }
+    ],
+    "columnTotal": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ],
+    "rowTotal": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ],
+    "total": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "background"
+       }
+      }
+     }
+    ],
+    "subTotals": [
+     {
+      "fontColor": {
+       "solid": {
+        "color": "foreground"
+       }
+      },
+      "backColor": {
+       "solid": {
+        "color": "background"
+       }
+      }
      }
     ]
    }

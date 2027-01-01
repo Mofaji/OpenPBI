@@ -477,6 +477,7 @@ section.warn { margin: 14px 0 18px; } section.warn p { margin: 0; } .warn captio
 .visual .relative :is(select, input) { height: 26px; min-width: 0; padding-left: 6px; border: 1px solid #e6e6e6; border-radius: 0; font-size: 11.5px; color: inherit; background-color: #fff; }
 .visual .relative p { display: flex; align-items: center; gap: 5px; margin: 7px 0 0; }
 .visual .matrix { table-layout: auto; margin-left: 0; }
+.visual .scroll tr > :last-child { border-right: 0 !important; } /* lines between columns only */
 .visual .matrix thead tr:not(:last-child) th::after, .visual .matrix :is(tbody, tfoot) th::after { display: none; }
 .visual .fold { width: 14px; height: 14px; line-height: 11px; margin: 1px 5px 1px 0; vertical-align: middle; border: 1px solid #8a8886; text-align: center; font-size: 11px; }
 .visual .fold.new { display: inline-grid; place-items: center; width: 8px; height: 8px; margin: 0 8.5px 0 1.5px; border-radius: 1px; border-color: #767676; color: #616161; font: 8px/1 Arial, sans-serif; vertical-align: 1.5px; }
