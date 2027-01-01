@@ -95,6 +95,8 @@ export function Visual({ v, ui }) {
   const asked = body && { ...body, ...(view && { view }), ...(order && { sort: order }) }, marks = asked?.cross && (v.custom ? v.custom.marks : MARKED.test(v.type)) && !v.filtered?.includes(asked.cross[0].visual);
   const main = useAnswer(report, marks ? { ...asked, cross: undefined } : asked), share = useAnswer(report, marks ? { ...asked, highlight: true } : null);
   const answer = useMemo(() => marks && main.data && share.data ? join(main.data, share.data, main.data.fields ?? v.fields) : main.data, [marks, main.data, share.data]), error = main.error ?? (marks && share.error), loading = main.loading || marks && share.loading;
+  // A slicer that must have a value tells the page which one comes first, or that there is none.
+  useEffect(() => { if (v.forced && !loading && (answer || error)) ui.first(v.slicerKey, answer?.rows.length ? [(answer.fields ?? v.fields).flatMap((f, i) => f.role === 'Values' && !f.closed ? [answer.rows[0]['p' + i]] : [])] : []); }, [answer, error, loading]);
   const box = { left: v.x, top: v.y, width: v.width, height: v.height, zIndex: raised ? 99999 : v.layer };
   const known = v.unsupported && Object.keys(NAMES).find(k => v.type.startsWith(k)); // Power Apps and Power Automate have a number behind their name
   if (v.unsupported) return <div className="visual unsupported" style={box}><span>{NAMES[known] ?? v.type}<br />{known ? 'This visual needs a Microsoft service or program' : v.unsupported === 'field' ? 'One of its fields is of a kind that is not supported yet' : 'The report file does not hold the code of this custom visual'}</span></div>;

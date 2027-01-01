@@ -47,6 +47,13 @@ visual('matrix', 'pivotTable', { Columns: [C('Grid', 'Month')], Rows: [C('Grid',
 visual('matrix by value', 'pivotTable', { Rows: [C('Grid', 'Product')], Columns: [C('Grid', 'Month')], Values: [M('Units sold')] }, [M('Units sold'), 'Descending']);
 visual('donut', 'donutChart', { Category: [C('Shop', 'Size')], Y: [M('Sold on average')] }, undefined, { centerValue: [{ properties: { show: { expr: { Literal: { Value: 'true' } } } } }] });
 visual('donut without a value inside', 'donutChart', { Category: [C('Shop', 'Size')], Y: [M('Sold on average')] });
+const say = value => ({ expr: { Literal: { Value: value } } }), must = (mode, more) => ({ data: [{ properties: { mode: say(`'${mode}'`) } }], selection: [{ properties: { strictSingleSelect: say('true') } }], ...more });
+visual('list', 'slicer', { Values: [C('Shop', 'Size')] }, undefined, must('Basic'));
+visual('dropdown', 'slicer', { Values: [C('Shop', 'Size')] }, undefined, must('Dropdown'));
+visual('buttons', 'advancedSlicerVisual', { Values: [C('Shop', 'Size')] }, undefined, { selection: must('').selection });
+visual('last days', 'slicer', { Values: [C('Day', 'Day')] }, undefined, must('Relative'));
+visual('between', 'slicer', { Values: [C('Day', 'Steps')] }, undefined, must('Between'));
+visual('free list', 'slicer', { Values: [C('Shop', 'Size')] }, undefined, {});
 
 const team = { Rows: [C('Team', 'Person')], Category: [C('Team', 'Month')], Y: [M('Earnings')] };
 visual('small multiples', 'columnChart', team, [M('Earnings'), 'Descending']);
@@ -103,6 +110,11 @@ test('the value inside a donut is the one of the whole, not the sum of its slice
   assert.equal(rows.length, 3);
   assert.ok(whole.p1 > Math.min(...rows.map(r => r.p1)) && whole.p1 < Math.max(...rows.map(r => r.p1)), `${whole.p1} lies between ${rows.map(r => r.p1)}`);
   assert.equal((await ask('donut without a value inside')).levels, undefined);
+});
+
+test('a list, a dropdown or buttons can ask for a value all the time; a period or a range with that setting left over cannot', () => {
+  const forced = browser.pages[0].visuals.filter(v => v.forced).map(v => v.id).sort();
+  assert.deepEqual(forced, ['buttons', 'dropdown', 'list']);
 });
 
 test('a small line in a cell is complete, or it says that it is not there', async () => {

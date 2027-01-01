@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Page } from '../../../visuals/Page.jsx';
+import { starts } from '../../../visuals/choice.js';
+import { isGone, Page } from '../../../visuals/Page.jsx';
 import { font, pt, wordless } from '../../../visuals/style.js';
 import { Brand, Icon, ThemeSwitch, When } from '../../Chrome.jsx';
 import { Choice, Menu } from '../../Drop.jsx';
@@ -52,6 +53,7 @@ function Report({ id, name, refreshed, published, cover, definition, place, edit
   const hash = useHash(), visible = pages.filter(p => p.visible);
   const page = pages.find(p => p.id === hash && !p.tooltip) ?? pages.find(p => p.id === landing) ?? visible[0];
   const [selections, setSelections] = useState({}); // slicer key -> its choice
+  const [firsts, setFirsts] = useState({}); // slicer key -> the first value of a slicer that must have one
   const [cross, setCross] = useState({}); // page -> { visual, points } chosen by a click
   const [origin, setOrigin] = useState({}); // page -> the data point it was opened from
   const [hidden, setHidden] = useState({}); // page/visual -> set by a report bookmark
@@ -116,12 +118,14 @@ function Report({ id, name, refreshed, published, cover, definition, place, edit
     if (b.page) location.hash = b.page;
   }
   const drill = (target, from) => { setOrigin(o => ({ ...o, [target]: from })); setCross(c => ({ ...c, [target]: undefined })); location.hash = target; };
-  const uiFor = (shown, from) => ({
-    report: id, theme, pages, bookmarks, lastBookmark, selections, memo: memo.current, page: shown.id, cross: cross[shown.id], bookmark, drill,
-    // What a visual asks the server for.
+  const uiFor = (shown, from) => { const { selections: made, waits } = starts(shown.visuals, selections, firsts, v => isGone(shown, hidden, v)); return {
+    report: id, theme, pages, bookmarks, lastBookmark, selections: made, memo: memo.current, page: shown.id, cross: cross[shown.id], bookmark, drill,
+    first: (key, choice) => setFirsts(f => f[key]?.length ? f : { ...f, [key]: choice }),
+    // What a visual asks the server for; nothing yet while a slicer that filters it has no value.
     body: v => {
+      if (waits(v)) return null;
       const mark = cross[shown.id], start = from ?? origin[shown.id];
-      return { ...(as && { as }), page: shown.id, visual: v.id, selections: Object.fromEntries(v.slicers.filter(k => selections[k] !== undefined).map(k => [k, selections[k]])), ...(mark && mark.visual !== v.id && !v.off?.includes(mark.visual) && { cross: [mark] }), ...(start && { from: start }) };
+      return { ...(as && { as }), page: shown.id, visual: v.id, selections: Object.fromEntries(v.slicers.filter(k => made[k] !== undefined).map(k => [k, made[k]])), ...(mark && mark.visual !== v.id && !v.off?.includes(mark.visual) && { cross: [mark] }), ...(start && { from: start }) };
     },
     slice: (key, choice) => setSelections(s => ({ ...s, [key]: choice })),
     clearSlicers: () => { setSelections(s => ({ ...s, ...Object.fromEntries(shown.visuals.flatMap(v => v.custom?.slicers?.map(s => s.key) ?? (v.slicerKey && !v.forced ? [v.slicerKey] : [])).map(key => [key, []])) })); setCross(c => ({ ...c, [shown.id]: undefined })); },
@@ -130,12 +134,12 @@ function Report({ id, name, refreshed, published, cover, definition, place, edit
     drillTarget: target => {
       const mark = cross[shown.id], source = mark && shown.visuals.find(v => v.id === mark.visual), way = source?.through?.find(t => t.page === target);
       if (way && mark.points.length === 1 && way.field in mark.points[0]) return () => drill(target, { page: shown.id, visual: source.id, selections: {}, points: [{ [way.field]: mark.points[0][way.field] }] });
-      const slicer = shown.visuals.find(v => v.slicerKey && v.through?.some(t => t.page === target) && (selections[v.slicerKey] ?? v.selected)?.length === 1), found = slicer?.through.find(t => t.page === target);
-      return slicer && (() => drill(target, { page: shown.id, visual: slicer.id, selections: {}, points: [{ [found.field]: (selections[slicer.slicerKey] ?? slicer.selected)[0][0] }] }));
+      const slicer = shown.visuals.find(v => v.slicerKey && v.through?.some(t => t.page === target) && (made[v.slicerKey] ?? v.selected)?.length === 1), found = slicer?.through.find(t => t.page === target);
+      return slicer && (() => drill(target, { page: shown.id, visual: slicer.id, selections: {}, points: [{ [found.field]: (made[slicer.slicerKey] ?? slicer.selected)[0][0] }] }));
     },
     follow: link => link.type === 'PageNavigation' ? location.hash = link.navigationSection : link.type === 'Bookmark' ? bookmark(link.bookmark) : link.type === 'Back' ? inside() && history.back() : /^https?:/i.test(link.webUrl ?? '') && window.open(link.webUrl, '_blank', 'noopener'),
     menu: m => { tip(null); setMenu(m); }, table: setTable, tip,
-  });
+  }; };
 
   const index = visible.indexOf(page);
   return (

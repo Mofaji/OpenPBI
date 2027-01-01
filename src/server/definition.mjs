@@ -180,7 +180,11 @@ export function loadDefinition(root, model) {
         server[page.name][v.name] = query;
       }
       if (own?.field !== undefined) browser.custom.slicers = slicers.filter(s => s.visual === v.name && s.field !== undefined).map(s => ({ key: s.key, field: s.field, chosen: readChoice(s.saved) ?? [] }));
-      else if (own) Object.assign(browser, { slicerKey: own.key, selected: readChoice(own.saved) ?? [], ...(v.visual.objects?.selection?.some(e => e.properties?.strictSingleSelect?.expr?.Literal?.Value === 'true') && { forced: true }) });
+      else if (own) {
+        const set = (group, name) => browser.o?.[group]?.findLast(e => e[name] !== undefined)?.[name];
+        // forced: it must have a value. A range or a period can carry that setting from a time when it was a list.
+        Object.assign(browser, { slicerKey: own.key, selected: readChoice(own.saved) ?? [], ...(set('selection', 'strictSingleSelect') === true && browser.type !== 'textSlicer' && ['Basic', 'Dropdown', undefined].includes(set('data', 'mode')) && { forced: true }) });
+      }
       return weigh(browser, query?.fields, query?.bindings, query?.levels);
     });
     const paper = name => Object.assign({}, ...[...theme.styles.map(s => s.page?.['*']?.[name]?.[0]), page.objects?.[name]?.[0]?.properties].map(o => plain(o ?? {}, theme)));

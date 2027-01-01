@@ -8,7 +8,7 @@ import { conditions, filtersDax } from '../src/server/query.mjs';
 import { readChoice, subtotals } from '../src/server/definition.mjs';
 import { airOf, apart, dateTicks, forecastOf, isLow, niceRange, placeLabel, sideward, statistic, telling, ticksIn, trendOf, unitOf, upward } from '../src/visuals/axis.js';
 import { ownFiles } from '../src/app/r/[id]/cover.js';
-import { branches, day, dayEnd, dayStart, dayText, period, toggle } from '../src/visuals/choice.js';
+import { branches, day, dayEnd, dayStart, dayText, period, starts, toggle } from '../src/visuals/choice.js';
 import { display, fill, hues, pick, pictureIn, resource, shorten, takesTurns, wordless, wrap } from '../src/visuals/style.js';
 import { barOf, best, layout, open, remove, resolve, split, start, swap } from '../src/visuals/tree.js';
 
@@ -100,6 +100,21 @@ test('a list with levels: choosing, taking out and opening', () => {
   const items = rows.map(value => ({ value, texts: value }));
   assert.deepEqual(branches(items, () => false).map(b => b.text), ['Kitchen', 'Office']);
   assert.deepEqual(branches(items, p => p[0] === 'Kitchen').map(b => b.text), ['Kitchen', 'Drinks', 'Pans', 'Office']);
+});
+
+test('a slicer that must have a value starts with its first one, and what it filters waits for that', () => {
+  const slicer = (id, tab, others, more) => ({ id, tab, slicerKey: id, selected: [], forced: true, slicers: others, ...more }), year = slicer('year', 1, ['month', 'free']), month = slicer('month', 2, ['year', 'free']), free = { id: 'free', slicerKey: 'free', selected: [], slicers: ['year', 'month'] }, chart = { id: 'chart', slicers: ['year', 'month', 'free'] }, other = { id: 'other', slicers: ['free'] };
+  const page = [chart, month, year, free, other], waiting = (...state) => { const { waits } = starts(page, ...state); return page.filter(v => waits({ ...v })).map(v => v.id); };
+  assert.deepEqual(waiting({}, {}), ['chart', 'month', 'free'], 'the first slicer asks at once, the second chooses among what the first leaves');
+  assert.deepEqual(waiting({}, { year: [[2024]] }), ['chart', 'year', 'free'], 'the first one keeps its list until the second has its value');
+  assert.deepEqual(waiting({}, { year: [[2024]], month: [['Jan']] }), []);
+  assert.deepEqual(starts(page, { free: [['x']] }, { year: [[2024]] }).selections, { free: [['x']], year: [[2024]] });
+  assert.deepEqual(waiting({ year: [[2023]], month: [['May']] }, {}), [], 'a choice of the reader');
+  assert.deepEqual(starts(page, { year: [[2023]] }, { year: [[2024]] }).selections, { year: [[2023]] });
+  assert.deepEqual(starts(page, { year: [] }, { year: [[2024]] }).selections, { year: [[2024]] }, 'a bookmark without a choice');
+  assert.deepEqual(waiting({}, { year: [], month: [] }), [], 'a list without values holds nothing up');
+  assert.deepEqual(starts(page, {}, {}, v => v === year || v === month).waits(chart), false, 'nor does a slicer that is not shown');
+  assert.deepEqual(starts([{ ...year, selected: [[2020]] }, chart], {}, {}).waits(chart), false, 'saved with a choice');
 });
 
 test('periods relative to today', () => {

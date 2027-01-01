@@ -17,6 +17,17 @@ export function toggle(list, path, rows, single) {
   return [...list.filter(c => c !== over), ...rest];
 }
 
+// A slicer that must have a value and was saved without one starts with the first of its list, as in Desktop. firsts: slicer key -> that value, [] for an empty list.
+// What it filters waits until the value is known, also the next slicer of this kind: it chooses among what the first one leaves.
+export function starts(visuals, selections, firsts, gone = () => false) {
+  const none = v => { const choice = selections[v.slicerKey] ?? v.selected; return v.forced && Array.isArray(choice) && !choice.length; };
+  const open = visuals.filter(v => none(v) && !firsts[v.slicerKey] && !gone(v)).sort((a, b) => a.tab - b.tab);
+  return {
+    selections: { ...selections, ...Object.fromEntries(visuals.filter(v => none(v) && firsts[v.slicerKey]).map(v => [v.slicerKey, firsts[v.slicerKey]])) },
+    waits: v => { const at = open.findIndex(s => s.id === v.id); return (at < 0 ? open : open.slice(0, at)).some(s => v.slicers?.includes(s.slicerKey)); },
+  };
+}
+
 // Lines of a list with levels: [{ path, text, more, r }], the levels below only of what is open.
 export function branches(items, isOpen) {
   const out = [], walk = (list, n) => {
