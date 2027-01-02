@@ -52,7 +52,7 @@ test('a highlight counts for the values only, not for the rows, a Top N or a fil
   const q = query({ fields: [field('A]b'), { measure: 'M' }], filters: [{ op: 'Top', field: field('A]b'), by: { measure: 'M' }, count: 3, descending: true }] }), may = "TREATAS({\"May\"}, 'It''s'[Month])";
   assert.equal(active(q, marked).length, 2); assert.match(active(q, marked)[1], /May/);
   assert.equal(active(q, { ...marked, highlight: true }).length, 1); assert.doesNotMatch(active(q, { ...marked, highlight: true })[0], /May/);
-  assert.match(rowsDax(bim, q, { filters: [], tests: ['[M] > 5'], within: [may] }, [0]).dax, /SUMMARIZECOLUMNS\('It''s'\[A\]\]b\], "p1", CALCULATE\(\[M\], KEEPFILTERS\(TREATAS\(\{"May"\}, 'It''s'\[Month\]\)\)\), "z", IGNORE\(IF\(\[M\] > 5, 1, 0\)\)\)/);
+  assert.match(rowsDax(bim, q, { filters: [], tests: ['[M] > 5'], within: [may] }, [0]).dax, /SUMMARIZECOLUMNS\('It''s'\[A\]\]b\], "#p1", CALCULATE\(\[M\], KEEPFILTERS\(TREATAS\(\{"May"\}, 'It''s'\[Month\]\)\)\), "#z", IGNORE\(IF\(\[M\] > 5, 1, 0\)\)\)/);
 });
 
 test('an unknown filter stops the visual instead of being ignored', () => {
@@ -62,7 +62,7 @@ test('an unknown filter stops the visual instead of being ignored', () => {
 
 test('a column sorts by its sort-by column', () => {
   const { dax, keys } = rowsDax(bim, query({ fields: [field('Month'), { measure: 'M' }] }), { filters: [], tests: [] }, [0]);
-  assert.equal(dax, `EVALUATE TOPN(1001, SUMMARIZECOLUMNS('It''s'[Month], 'It''s'[n], "p1", [M]), 'It''s'[n], ASC) ORDER BY 'It''s'[n] ASC`);
+  assert.equal(dax, `EVALUATE TOPN(1001, SUMMARIZECOLUMNS('It''s'[Month], 'It''s'[n], "#p1", [M]), 'It''s'[n], ASC) ORDER BY 'It''s'[n] ASC`);
   assert.deepEqual(keys, ['p0', 'o0', 'p1']);
 });
 

@@ -21,6 +21,7 @@ const lookups = new WeakMap();
 const lookup = ({ model }) => lookups.get(model) ?? lookups.set(model, {
   columns: new Map(model.tables.map(t => [t.name, new Map((t.columns ?? []).map(c => [c.name, c]))])), measures: new Map(model.tables.flatMap(t => t.measures ?? []).map(m => [m.name, m])),
   leads: Map.groupBy((model.relationships ?? []).filter(r => r.isActive !== false), r => r.fromTable),
+  own: model.tables.some(t => t.columns?.some(c => /^[psfbnz]\d*$/i.test(c.name))) ? '#' : '', // stands before the names p0, s0 and so on of our values, when a column of the model is called like one of them
 }).get(model);
 const findColumn = (bim, f) => lookup(bim).columns.get(f.table)?.get(f.column);
 const findMeasure = (bim, name) => lookup(bim).measures.get(name);
@@ -152,7 +153,7 @@ function between(bim, tables) {
 // within: a highlight. As in Desktop it counts for the values only: the rows, a Top N and a filter on a measure stay as they are without it.
 export function rowsDax(bim, query, { filters, tests, within = [], picked }, open) {
   const marked = dax => within.length ? `CALCULATE(${[dax, ...within.map(w => `KEEPFILTERS(${w})`)].join(', ')})` : dax;
-  const groups = [], columns = [], keys = []; // keys: result column -> name in the browser
+  const { own } = lookup(bim), groups = [], columns = [], keys = []; // keys: result column -> name in the browser
   const group = f => { if (!groups.includes(columnRef(f))) { groups.push(columnRef(f)); return true; } return false; };
   for (const i of open) { if (group(query.fields[i])) keys.push('p' + i); }
   const order = [];
@@ -160,7 +161,7 @@ export function rowsDax(bim, query, { filters, tests, within = [], picked }, ope
     const i = query.fields.findIndex(p => sameField(p, f));
     if (!isGroup(f)) {
       if (i < 0) columns.push(['s' + order.length, fieldDax(f)]);
-      order.push([i < 0 ? `[s${order.length}]` : `[p${i}]`, descending]);
+      order.push([i < 0 ? `[${own}s${order.length}]` : `[${own}p${i}]`, descending]);
       return;
     }
     if (!open.includes(i)) return; // sorting by a column that is not shown would change the grouping
@@ -185,15 +186,15 @@ export function rowsDax(bim, query, { filters, tests, within = [], picked }, ope
   if (!groups.length && !columns.length) return null;
   // Filters on a measure are worked out per row, under the slicers and filters of the visual.
   if (tests.length) columns.push(['z', `IGNORE(IF(${tests.join(' && ')}, 1, 0))`]);
-  let table = summarize(groups, filters, columns);
+  let table = summarize(groups, filters, columns.map(([name, dax]) => [own + name, dax]));
   // Without groups one row always comes back, even when every measure gives an empty text.
   if (!groups.length) table = `CALCULATETABLE(ROW(${columns.map(([name, dax]) => `"${name}", ${dax.replace(/^IGNORE\((.*)\)$/s, '$1')}`).join(', ')})${filters.map(f => ', ' + f).join('')})`;
-  if (tests.length) table = `FILTER(${table}, [z] = 1)`;
+  if (tests.length) table = `FILTER(${table}, [${groups.length ? own : ''}z] = 1)`;
   if (groups.length) table = `TOPN(${query.limit + 1}, ${table}${order.map(([c, d]) => `, ${c}, ${d ? 'DESC' : 'ASC'}`).join('')})`;
   return {
     dax: `EVALUATE ${table}${groups.length && order.length ? ` ORDER BY ${order.map(([c, d]) => `${c} ${d ? 'DESC' : 'ASC'}`).join(', ')}` : ''}`,
     keys: [...keys, ...columns.map(([name]) => name)],
-    table, columns: groups, values: columns, order: order.map(([c, d]) => [c[0] === '[' ? c.slice(1, -1) : keys[groups.indexOf(c)], d]),
+    table, columns: groups, values: columns, order: order.map(([c, d]) => [c[0] === '[' ? c.slice(1 + own.length, -1) : keys[groups.indexOf(c)], d]),
   };
 }
 
@@ -334,7 +335,7 @@ export const queryVisual = (report, ...rest) => holding(report.by ?? {}, async a
   try { return await answerOf({ ...report, room, signal: AbortSignal.any([report.signal, stop.signal].filter(Boolean)) }, ...rest); } catch (e) { throw full ?? e; } finally { stop.abort(); }
 });
 async function answerOf(report, saved, state = {}, timeout) {
-  const { bim } = report.engine;
+  const { bim } = report.engine, { own } = lookup(bim);
   const asked = [], run = async dax => { report.room(2 * dax.length); await pause(report.by); const answer = ask(report, dax, timeout); asked.push(answer); const result = await answer; report.room(weights.get(answer) ?? 0); return result; };
   // Tells the browser how many milliseconds an answer lasts that depends on the clock. At least a minute, so that a slow one is not asked again and again.
   const lasts = () => { const end = Math.min(...asked.map(a => ends.get(a) ?? Infinity)); return end < Infinity && { lasts: Math.max(60_000, end - Date.now()) }; };
@@ -365,8 +366,8 @@ async function answerOf(report, saved, state = {}, timeout) {
 
   // Some measures are quick for one row and never finish for many at once: ask for the rows first, then for every value by itself.
   const piecemeal = async wanted => {
-    const test = wanted.values.find(([name]) => name === 'z'), keys = summarize(wanted.columns, applied.filters, test ? [test] : []);
-    const { rows } = await run(`EVALUATE ${test ? `FILTER(${keys}, [z] = 1)` : keys}`);
+    const test = wanted.values.find(([name]) => name === 'z'), keys = summarize(wanted.columns, applied.filters, test ? [[own + 'z', test[1]]] : []);
+    const { rows } = await run(`EVALUATE ${test ? `FILTER(${keys}, [${own}z] = 1)` : keys}`);
     if (rows.length * wanted.values.length > 400) throw new Error('Interrupted: too many values to calculate one by one');
     const literal = (v, k) => v === null || v === undefined ? 'BLANK()' : v instanceof Date ? daxLiteral(v.toISOString(), 'dateTime') : typeof v === 'string' ? text(v) : typeof v === 'boolean' ? (v ? 'TRUE()' : 'FALSE()') : String(v);
     const tooLarge = new Set(), missing = name => name[0] === 'b' ? null : LOST; // what is too large for the first row is not tried for the others
@@ -402,7 +403,7 @@ async function answerOf(report, saved, state = {}, timeout) {
   };
   const sparks = (groups, given) => Promise.all(query.fields.flatMap((f, i) => f.spark ? [line(f, i, groups, given).catch(e => { if (e.code === 'BUSY') throw e; return [i, new Map(), 0]; })] : [])); // a table without its small lines is still a table
   // A filter on a measure tests the rows that are shown. A total is that of the rows that pass, whatever the measure says of the total itself.
-  const passed = applied.tests.length && open.length && { ...applied, tests: [], filters: [...applied.filters, `FILTER(${summarize([...new Set(open.map(i => columnRef(query.fields[i])))], applied.filters, [['z', `IF(${applied.tests.join(' && ')}, 1, 0)`]])}, [z] = 1)`] };
+  const passed = applied.tests.length && open.length && { ...applied, tests: [], filters: [...applied.filters, `FILTER(${summarize([...new Set(open.map(i => columnRef(query.fields[i])))], applied.filters, [[own + 'z', `IF(${applied.tests.join(' && ')}, 1, 0)`]])}, [${own}z] = 1)`] };
   let lost = false;
   const level = async groups => {
     const given = passed && open.some(i => !groups.includes(i)) ? passed : applied, wanted = rowsDax(bim, query, given, groups);
