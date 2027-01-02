@@ -571,6 +571,9 @@ test('cards and buttons stand as in Desktop', () => {
     [2, , , , 9, 1, 'side'], [2, , , 5, 5, 1, 'side'], [2, 5, 1, , 9, 1, 'side'], [2, 3, 1, 3, 3, 1, 'side'], [2, , , 2, 2, 1, 'side'],
   ]) assert.deepEqual(stand('ButtonSlicer', { orientation, columnCount, rowCount, maxTiles }, 12), drawn, `buttons, ${[orientation, columnCount, rowCount, maxTiles]}`);
   assert.deepEqual(stand('ButtonSlicer', { maxTiles: 3, columnCount: 5, rowCount: 1, cellPadding: 4 }, 4), [4, 1, ''], 'fewer buttons than places fill the space');
+  // A card that is lower than the air around its texts gives up air, in equal shares. It does not grow over the next card.
+  const air = (height, padding) => /data-i="0" style="[^"]*?padding:([^;"]*)/.exec(draw('CardNew', { fields: [1, 2, 3].map(i => ({ role: 'Data', label: 'M' + i })), rows: [{ p0: 1, t0: '1', p1: 2, t1: '2', p2: 3, t2: '3' }] }, { area: { width: 320, height }, o: { layout: [{ orientation: 1 }], padding: [{ id: 'default', ...padding }] } }))[1];
+  assert.deepEqual([air(300, { paddingUniform: 16 }), air(82, { paddingUniform: 16 }), air(82, { paddingSelection: 'Custom', topMargin: 24, rightMargin: 5, bottomMargin: 8, leftMargin: 6 }), air(82, { paddingUniform: 0 })], ['16px 16px 16px 16px', '10px 16px 10px 16px', '15px 5px 5px 6px', '0px 0px 0px 0px']);
 });
 
 // The panels of small multiples, and the axes below them.
