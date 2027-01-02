@@ -51,7 +51,7 @@ function Tiles({ cards, width, height, o, raw, data, theme, report, trend }) {
         });
         const accentBar = accent.show === true && <i style={{ position: 'absolute', background: accent.color, ...(accent.position === 'Bottom' ? { left: 0, right: 0, bottom: 0, height: accent.width ?? 2 } : accent.position === 'Top' ? { left: 0, right: 0, top: 0, height: accent.width ?? 2 } : { left: 0, top: 0, bottom: 0, width: accent.width ?? 2 }) }} />;
         const look = { ...surface({ fillColor: theme.background, ...back, show: pick(raw.fillCustom?.filter(e => e.id === undefined), undefined, at).show /* Desktop does not read it from a state */ }, { ...outline, show: outline.show ?? true, weight: outline.weight ?? 1 }), borderRadius: radius(shape, w, h), ...(layout.style === 'Table' && k % columns && { borderLeft: '1px solid #E1DFDD' }), display: 'flex', minWidth: 0, position: 'relative', overflow: 'hidden' };
-        const half = { flex: '1 1 0', minWidth: 0, minHeight: 0, padding: inside, display: 'flex', flexDirection: 'column', justifyContent: 'center' };
+        const half = { flex: '0 0 50%', minWidth: 0, minHeight: 0, padding: inside, display: 'flex', flexDirection: 'column', justifyContent: 'center' };
         // Extra values at the right, or a small chart below, take half of the tile. In a low one the texts stay whole and use the padding, as in Desktop.
         if (right || line) return (
           <div key={k} data-i={i} style={{ ...look, flexDirection: right ? 'row' : 'column' }}>
