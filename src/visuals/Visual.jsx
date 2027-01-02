@@ -189,13 +189,13 @@ export function Visual({ v, ui }) {
   // For a custom visual, which tells itself what is under the pointer.
   own.open = menu;
   own.tell = t => { if (!t || tip === false) return ui.tip(null); if (!tipPage && !t.lines?.length) return; ui.tip({ x: t.x, y: t.y, look: tip || {}, ...(tipPage ? { key: v.id + JSON.stringify(t.points), page: tipPage, from: { ...body, points: t.points.slice(0, 1) } } : { key: v.id + JSON.stringify(t.lines), lines: t.lines }) }); };
-  const left = area.height - high - above - (ruled || 0) - gap - (below ? 16 : 0), inner = { ...area, height: Math.max(10, left) };
+  const left = area.height - high - above - (ruled || 0) - gap - (below ? 16 : 0), inner = { ...area, height: Math.max(BARE.has(v.type) ? 1 : 10, left) };
   const looks = chart && v.o?.general?.some(g => g.responsive) ? limited(v.o, Math.min(inner.width, inner.height), /^(categoryAxis|valueAxis|y2Axis|legend|labels|totals|categoryLabels|subheader)$/) : v.o;
   return (
     <div className={`visual${still ? ' still' : ''}${link && !['actionButton', 'image'].includes(v.type) ? ' link' : ''}`} aria-busy={loading || (v.slicers && !data) || undefined} data-visual={v.id}
       {...(!['actionButton', 'image', 'deneb'].includes(v.type) && !SLICER.has(v.type) && (alt || chart) && { role: STILL.has(v.type) || chart ? 'img' : 'group', 'aria-label': (alt || spoken || v.type) + (below ? '. ' + note : '') })} {...(chart && { tabIndex: 0, onKeyDown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) menu(e); } })}
       onPointerMove={hasTip ? over : undefined} onPointerLeave={hasTip ? () => ui.tip(null) : undefined} onClick={link && v.type !== 'actionButton' && v.type !== 'image' ? () => ui.follow(link) : click} onContextMenu={data && !SLICER.has(v.type) ? e => menu(e, at(e)) : undefined}
-      style={{ ...box, overflow: left < 10 && !SLICER.has(v.type) ? 'hidden' : undefined, padding: [p.top ?? 0, p.right ?? 0, p.bottom ?? 0, p.left ?? 0].map(n => n + 'px').join(' '), boxShadow: dropShadow ? shadowOf(dropShadow) : undefined,
+      style={{ ...box, overflow: left < 10 && !SLICER.has(v.type) && !BARE.has(v.type) ? 'hidden' : undefined, padding: [p.top ?? 0, p.right ?? 0, p.bottom ?? 0, p.left ?? 0].map(n => n + 'px').join(' '), boxShadow: dropShadow ? shadowOf(dropShadow) : undefined,
         background: [ground && `linear-gradient(${ground}, ${ground}) 0 0 / 100% ${(p.top ?? 0) + high + (above || gap)}px no-repeat`, background && alpha(background.color ?? '#FFFFFF', background.transparency)].filter(Boolean).join(', ') || undefined, '--paper': background && !background.transparency ? background.color ?? '#FFFFFF' : undefined, borderRadius: border?.radius, border: border && `${edge}px solid ${border.color ?? '#000000'}` }}>
       {heading && <div className="title" style={head.style}>{heading}</div>}
       {second && <div className="title" style={{ ...under.style, marginTop: between || undefined }}>{second}</div>}

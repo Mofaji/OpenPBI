@@ -632,6 +632,8 @@ const framed = (box, { type = 'columnChart', ...v } = {}, text = classes) => ren
 test('what has no room left below the titles does not stand outside the visual', () => {
   const cut = (height, type) => /^<div class="visual[^>]*overflow:hidden/.test(framed({ title: { text: 'Sales' }, subTitle: { show: true, text: 'by Month' } }, { type, height }));
   assert.deepEqual([cut(50), cut(200), cut(50, 'slicer')], [true, false, false]); // the list of a dropdown opens over its neighbours
+  // A line as high as itself stands in its place and is not cut.
+  for (const height of [1, 2, 40]) { const html = framed({}, { type: 'shape', height, o: { shape: [{ tileShape: 'line' }], outline: [{ weight: 1 }] } }); assert.deepEqual([/<svg[^>]* height="([\d.]+)"/.exec(html)[1], /^<div class="visual[^>]*overflow:hidden/.test(html)], [String(height), false], `a line of ${height} pixels`); }
 });
 
 test('a subtitle stays on one line unless the report lets it go over several, and then it takes the room of all of them', () => {
