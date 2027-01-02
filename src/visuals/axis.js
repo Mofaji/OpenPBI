@@ -39,7 +39,7 @@ export function ticksIn(range, most) {
   return list.length < 2 ? every(range, most + 1) : list;
 }
 // How many values fit beside an axis of this length.
-export const upward = length => length < 75 ? 2 : length < 150 ? 3 : length < 300 ? 5 : 8, sideward = length => length < 300 ? 3 : length < 500 ? 5 : 8;
+export const upward = length => length < 150 ? 3 : length < 300 ? 5 : 8, sideward = length => length < 300 ? 3 : length < 500 ? 5 : 8;
 
 // Gives a label the first free place out of `places`, each { x, y } = its middle. Nothing free: the label is left out.
 export function placeLabel(taken, places, { width, height }, { left = -Infinity, right = Infinity, top = -Infinity, bottom = Infinity } = {}) {

@@ -605,6 +605,25 @@ test('the letters of a small chart get smaller in steps, as in Desktop', async (
   assert.deepEqual([at(330), at(239).legend, at(600)], [{ labels: [{ fontSize: 16 }], legend: [{ id: 'x', fontSize: 10, titleFontSize: 16 }], dataPoint: [{ fontSize: 40 }] }, [{ id: 'x', fontSize: 9, titleFontSize: 9 }], o]);
 });
 
+// Measured in charts of Desktop that are 1 to 10 pixels apart in size, under two base themes.
+test('a low or a narrow chart leaves out the same texts as in Desktop', () => {
+  const fields = [{ label: 'Month', role: 'Category', type: 'string' }, { label: 'Kind', role: 'Series', type: 'string' }, { label: 'Amount', role: 'Y', type: 'number', format: '0' }];
+  const rows = ['Jan', 'Feb'].flatMap((m, i) => ['New', 'Old'].map(k => ({ p0: m, t0: m, p1: k, t1: k, p2: 100 + i * 100, t2: String(100 + i * 100) })));
+  const said = (width, height, { type = 'clusteredColumnChart', responsive = true, position = 'Top' } = {}) => {
+    const html = draw('Cartesian', { fields, rows }, { area: { width, height }, v: { type }, o: { general: [{ responsive }], categoryAxis: [{ showAxisTitle: true }], valueAxis: [{ showAxisTitle: true }], legend: [{ position }] } });
+    const texts = [...html.matchAll(/<text[^>]*>([^<]*)</g)].map(m => m[1]), all = { names: /^J/, values: /^0$/, months: /^Month$/, amounts: /^Amount$/ };
+    return [...Object.keys(all).filter(k => texts.some(t => all[k].test(t))), ...(html.includes('class="legend"') ? [/flex-direction:row;[^"]*"><ul|flex-direction:row;[^"]*"><div/.test(html) ? 'legend beside' : 'legend'] : [])].join(' ');
+  };
+  const columns = (width, height, more) => said(width, height, more), bars = (width, height) => said(width, height, { type: 'clusteredBarChart' });
+  assert.deepEqual([145, 144, 100, 99, 70, 69].map(h => columns(300, h)), ['names values months amounts legend', 'names values amounts legend', 'names values amounts legend', 'values amounts legend', 'values amounts legend', 'values amounts'], 'columns, by their height');
+  assert.deepEqual([210, 209, 100, 99, 80, 79].map(w => columns(w, 300)), ['names values months amounts legend', 'names values months legend', 'names values months legend', 'names months legend', 'names months legend', 'names months'], 'columns, by their width');
+  assert.deepEqual([145, 144, 100, 99].map(h => bars(300, h)), ['names values months amounts legend', 'names values months legend', 'names values months legend', 'names months legend'], 'bars, by their height');
+  assert.deepEqual([210, 209, 100, 99].map(w => bars(w, 300)), ['names values months amounts legend', 'names values amounts legend', 'names values amounts legend', 'values amounts legend'], 'bars, by their width');
+  assert.deepEqual([210, 209].map(w => columns(w, 300, { position: 'Right' }).split(' legend')[1]), [' beside', ''], 'a legend at the side goes to the top of a narrow chart');
+  assert.equal(columns(90, 60, { responsive: false }), 'names values months amounts legend', 'a chart that is not responsive keeps everything');
+  assert.deepEqual([upward(30), upward(74), upward(150), upward(300)], [3, 3, 5, 8], 'the axis of values never gets fewer than three steps');
+});
+
 test('small multiples fill their visual, and when it is too low the scroll bar covers nothing', () => {
   const fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Y', label: 'Sales' }, { role: 'Y2', label: 'Share' }], rows = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'].flatMap((m, n) => ['Ana', 'Ben', 'Cleo'].map((name, k) => ({ p0: m, t0: m, o0: n, p1: name, t1: name, p2: 100 * n + k, t2: 's', p3: n / 10, t3: 's' })));
   const wrong = [], heights = {}; // heights: of the charts, by the way their names stand

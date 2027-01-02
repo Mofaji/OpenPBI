@@ -4,13 +4,14 @@ import { font, lineHeight, pick, pt, shorten, SOFT, textWidth } from './style.js
 
 const PLACES = /^((Top|Bottom)(Center|Right)?|(Left|Right)(Center)?)$/; // Desktop puts a legend with any other place, such as TopLeft, at the left side
 // title: the name of the field whose values the legend shows. Desktop puts it in front unless the report turns it off.
-const settings = (o, title) => { const l = pick(o.legend); return { ...l, heading: l.showTitle !== false && (l.titleText ?? title), size: pt(l.fontSize ?? 9), family: font(l.fontFamily), place: PLACES.test(l.position ?? 'Top') ? l.position ?? 'Top' : 'Left' }; };
+// top: a legend at the side goes to the top, because the chart is narrow.
+const settings = (o, title, top) => { const l = pick(o.legend), place = PLACES.test(l.position ?? 'Top') ? l.position ?? 'Top' : 'Left'; return { ...l, heading: l.showTitle !== false && (l.titleText ?? title), size: pt(l.fontSize ?? 9), family: font(l.fontFamily), place: top && /^(Left|Right)/.test(place) ? 'Top' : place }; };
 
 // How much room the legend leaves for the chart.
-export function legendRoom({ show, o, area, items, title }) {
+export function legendRoom({ show, o, area, items, title, top }) {
   if (!show) return { width: area.width, height: area.height };
-  const { size, family, place, heading } = settings(o, title);
-  if (/^(Top|Bottom)/.test(place)) return { width: area.width, height: Math.max(20, area.height - size * lineHeight - 11.6) };
+  const { size, family, place, heading } = settings(o, title, top);
+  if (/^(Top|Bottom)/.test(place)) return { width: area.width, height: Math.max(20, area.height - size * lineHeight - 11.6), top };
   const wide = Math.min(area.width * 0.3, Math.max(heading ? textWidth(heading, size, family, true) - size : 0, ...items.map(i => textWidth(i.name, size, family))) + 23);
   return { width: Math.max(20, area.width - wide), height: area.height, side: wide };
 }
@@ -21,10 +22,10 @@ const Mark = ({ color, mark, line, dot, size }) => !mark && !line ? <i style={{ 
     {line && <line x1="-15.5" x2="15.5" stroke={color} strokeWidth={Math.min(3, line.width)} strokeDasharray={line.dash} />}
     {mark ? <path d={mark.d} transform={`scale(${size / 10})${mark.turn ? ` rotate(${mark.turn})` : ''}`} fill={color} /> : dot && <circle r={size / 2.6} fill={color} />}</svg>;
 
-export function Legend({ show, items, o, side, title, height, children }) {
+export function Legend({ show, items, o, side, title, top: narrow, height, children }) {
   const [from, setFrom] = useState(0);
   if (!show) return children;
-  const l = settings(o, title), top = /^(Top|Bottom)/.test(l.place), row = top ? undefined : l.size * lineHeight + 8;
+  const l = settings(o, title, narrow), top = /^(Top|Bottom)/.test(l.place), row = top ? undefined : l.size * lineHeight + 8;
   // A legend at the side that is too long shows some rows and an arrow to the next ones.
   const count = items.length + (l.heading ? 1 : 0), some = row && count * row > height - 12 ? Math.max(1, Math.round((height - 36) / row) - (l.heading ? 1 : 0)) : items.length, start = from < items.length ? from : 0;
   const list = (

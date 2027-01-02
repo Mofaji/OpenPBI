@@ -326,6 +326,9 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
     : scalar ? scalarDomain([...groups.map(g => position(g[0].r)), ...ahead.flatMap(a => a.list.map(p => p.x))], cat, isDate || hasLines && !combo, sideward(flat ? area.height : area.width)) : null;
   if ((scalar || scatter) && view.category) { const [a, b] = across, at = s => xLog ? a * (b / a) ** s : a + (b - a) * s; [across[0], across[1]] = view.category.map(at); }
 
+  // Desktop leaves texts out of a low or a narrow chart, unless the report turns that off: first the titles of the axes, then their texts, then the legend. below: what stands below the chart, not beside it.
+  const responsive = !!o.general?.some(g => g.responsive), hides = (below, low, narrow) => responsive && !cell && (below ? area.height < low : area.width < narrow);
+
   // Legend.
   const named = legendField !== undefined || series.length > 1;
   const marks = pick(o.legend).legendMarkerRendering, looks = s => { // the marker and the line of a series, as the legend shows them
@@ -334,10 +337,10 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
     return { ...(marks !== 'lineOnly' && l.showMarker === true && (l.markerShape ?? 'circle') !== 'circle' && { mark: mark(l.markerShape, 5) }), ...(/^line/.test(marks ?? '') && { line: { width: l.strokeWidth ?? 3, dash: DASH[l.lineStyle] }, dot: marks === 'lineAndMarker' && l.showMarker === true }) };
   };
   const items = waterfall ? ['Increase', 'Decrease', 'Total', ...(steps.some(s => s.other) ? ['Other'] : [])].map(k => ({ name: k, color: sentiment(o, theme)[k] })) : series.map(s => ({ ...looks(s), name: s.name, color: scatter ? alpha(s.color, pick(raw.markers, undefined, { row: s.sample, data }).transparency ?? 15) : s.color, i: s.sample ? data.rows.indexOf(s.sample) : undefined }));
-  const title_ = legendField === undefined ? undefined : fields[legendField].label, showLegend = pick(o.legend).show !== false && (named || waterfall) && items.length > 0;
-  const room = legendRoom({ show: showLegend, o, area, items, title: title_ });
+  const title_ = legendField === undefined ? undefined : fields[legendField].label, showLegend = pick(o.legend).show !== false && (named || waterfall) && items.length > 0 && !hides(true, 70) && !hides(false, 0, 80);
+  const room = legendRoom({ show: showLegend, o, area, items, title: title_, top: hides(false, 0, 210) });
   let { width, height } = room;
-  if (o.general?.some(g => g.responsive)) raw = limited(raw, Math.min(width, height), /^labels$/);
+  if (responsive) raw = limited(raw, Math.min(width, height), /^labels$/);
   // A colour scale has a legend of its own.
   const l_ = pick(o.legend), scale_ = !named && !cell && l_.show === true && l_.showGradientLegend === true && raw.dataPoint?.map(e => e.fill).find(f => f?.$scale?.length > 1), reach = scale_ && data.rows.map(r => r['b' + scale_.$b]).filter(n => typeof n === 'number'), onTop = /^Top/.test(l_.position ?? '');
   const graded = reach?.length > 0 && { low: Math.min(...reach), high: Math.max(...reach) };
@@ -352,15 +355,15 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   const inner = (cat.innerPadding ?? (ribbon ? 65 : 20)) / 100, least = Math.max(20, cat.preferredCategoryWidth ?? 20);
   const plot = { left: 0, right: 0, top: cell ? 1 : flat ? 8 : 9, bottom: flat ? 0 : 1 }; // 9 and 1: measured in Desktop screenshots, within 2 pixels
   const below = cell && (flat ? 5 : 16); // the air under the plot of a small multiple
-  const low_ = area.height < 112 && !cell; // Desktop draws no axis below a chart this low
-  const showCat = !(low_ && !flat) && cat.show !== false && (scatter || categories.length > 0), showVal = !(low_ && flat) && val.show !== false && (scatter ? yIndex !== undefined : true);
+  const showCat = !hides(!flat, 100, 100) && cat.show !== false && (scatter || categories.length > 0), showVal = !hides(flat, 100, 100) && val.show !== false && (scatter ? yIndex !== undefined : true);
   const count = Math.max(1, rows.length), { outer, slots } = hasBars ? airOf(count, { scalar, set: cat.outerPadding, drawn: showCat || showVal }) : { outer: (cat.outerPadding ?? 40) / 100, slots: count };
   let points = hasLines && !combo;
   const fits = space => Math.max(1, Math.floor(space / least + 0.05 - 2 * outer)); // how many categories Desktop puts into a chart before it scrolls
   const pad = scalar && hasLines && !flat && (isDate || !combo) ? 10 : 0; // the air beside the first and the last point on an axis of dates or numbers
   // The length of a category axis in steps: from the middle of the first point to the last, or from the first bar to the last, with some air.
   const long = n => points ? Math.max(1, n - 1 + 2 * outer) : n - inner + 2 * outer;
-  const title = (axis, text, size) => axis.showAxisTitle && text ? textHeight(pt(axis.titleFontSize ?? 9), font(axis.titleFontFamily ?? theme.text.title?.fontFace)) + (axis === val === flat ? -3 : 4) : 0; // below a chart the title stands closer to the labels
+  const titleFont = axis => font(axis.titleFontFamily ?? theme.text.title?.fontFace), isBelow = axis => axis === val === flat;
+  const title = (axis, text) => axis.showAxisTitle && text && !hides(isBelow(axis), 145, 210) ? textHeight(pt(axis.titleFontSize ?? 9), titleFont(axis)) + (isBelow(axis) ? -3 : 4) : 0; // below a chart the title stands closer to the labels
   const labelOf = list => [...new Set(list.filter(i => i !== undefined).map(i => fields[i].label))].join(' and ');
   const catTitle = cat.titleText ?? (scatter ? labelOf([xIndex]) : labelOf(categories)), valTitle = val.titleText ?? labelOf(scatter ? [yIndex] : [...new Set(barSeries.length ? barSeries.map(s => s.m) : lineSeries.map(s => s.m))]);
   // The values along an axis of dates or numbers, for a length in pixels.
@@ -386,7 +389,7 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   };
   const [lowest, highest] = extent;
   const second = tall => { const ticks = ticksIn(secondAxis, upward(tall)); return { ticks, say: axisText(ticks, { format: fields[secondLines[0].m]?.format, units: sec.secLabelDisplayUnits ?? 0, precision: sec.secLabelPrecision }) }; };
-  const showSec = secondary && (combo || sec.show !== false), secSize = pt(sec.secFontSize ?? val.fontSize ?? 9), secTitle = sec.secShowAxisTitle === true && (sec.secTitleText ?? labelOf([...new Set(secondLines.map(s => s.m))])), secTitleSize = pt(sec.secTitleFontSize ?? 9);
+  const showSec = secondary && (combo || sec.show !== false) && !hides(false, 0, 100), secSize = pt(sec.secFontSize ?? val.fontSize ?? 9), secTitle = sec.secShowAxisTitle === true && !hides(false, 0, 210) && (sec.secTitleText ?? labelOf([...new Set(secondLines.map(s => s.m))])), secTitleSize = pt(sec.secTitleFontSize ?? 9);
   const airy = scatter && pick(o.bubbles).preventOverflow === true; // the axes grow until no bubble is cut off
   let foot = 0, side, limit, fixed_, angle = 35; // fixed_: the thickness of bars that scroll
   const yScale = (log ? scaleLog() : scaleLinear()).domain(valueAxis);
@@ -816,7 +819,7 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
     });
   }
   const axisTitle = (axis, text, below) => {
-    const size = pt(axis.titleFontSize ?? 9), base = { text, size, family: font(axis.titleFontFamily ?? titleFont), color: axis.titleColor ?? SOFT, anchor: 'middle', bold: axis.titleBold, italic: axis.titleItalic };
+    const size = pt(axis.titleFontSize ?? 9), base = { text, size, family: titleFont(axis), color: axis.titleColor ?? SOFT, anchor: 'middle', bold: axis.titleBold, italic: axis.titleItalic };
     if (below) chart.texts.push({ ...base, x: plot.left + plot.width / 2, y: height - size * 0.5, foot: true });
     else { const x = right && !flat ? width - size * 0.6 : size * 0.6 + (flat ? sliders.category ? 15.5 : 0 : zoomed); chart.texts.push({ ...base, x, y: plot.top + plot.height / 2, turn: -90, ...(!flat && { side: right ? 'right' : 'left' }) }); }
   };
