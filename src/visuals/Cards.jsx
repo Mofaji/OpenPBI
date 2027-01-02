@@ -1,7 +1,7 @@
 'use client';
 // Card, new card and multi-row card.
 import { area as areaShape, curveLinear, curveMonotoneX, curveStep, line as lineShape } from 'd3-shape';
-import { alpha, arrange, DASH, display, font, lineHeight, pick, pt, radius, resource, surface, VERTICAL } from './style.js';
+import { alpha, arrange, DASH, display, font, lineHeight, pick, pt, radius, resource, surface, textHeight, VERTICAL } from './style.js';
 
 const say = (r, i, field, s, blank = '(Blank)', single) => {
   const value = r?.['p' + i];
@@ -11,26 +11,28 @@ const say = (r, i, field, s, blank = '(Blank)', single) => {
 
 export function Card({ v, o, data, theme }) {
   const l = pick(o.labels), c = pick(o.categoryLabels), callout = theme.text.callout ?? {}, at = data.fields.findIndex(f => f.role === 'Values');
+  // Where the foot of the value and that of the name stand is measured in Desktop, with ten sizes of both. up: how far the letters of the value reach over their foot.
+  const face = font(l.fontFamily ?? callout.fontFace), size = pt(l.fontSize ?? callout.fontSize ?? 27), small = pt(c.fontSize ?? 12), high = textHeight(size, face), up = 0.81 * high, named = c.show !== false;
   return (
-    <div className="fill card" data-i={0} style={{ whiteSpace: pick(o.wordWrap).show === false ? 'nowrap' : 'pre-wrap' }}>
-      <div style={{ fontFamily: font(l.fontFamily ?? callout.fontFace), fontSize: pt(l.fontSize ?? callout.fontSize ?? 27), color: l.color ?? callout.color, fontWeight: l.bold ? 700 : 400, fontStyle: l.italic ? 'italic' : undefined }}>{say(data.rows[0], at, data.fields[at], l, undefined, true) || '(Blank)'}</div>
-      {c.show !== false && <div style={{ fontFamily: font(c.fontFamily), fontSize: pt(c.fontSize ?? 12), color: c.color, fontWeight: c.bold ? 700 : 400 }}>{data.fields[at]?.label}</div>}
-    </div>);
+    <div className="fill card" data-i={0} style={{ whiteSpace: pick(o.wordWrap).show === false ? 'nowrap' : 'pre-wrap', lineHeight: 'normal' }}><div style={{ position: 'relative', top: named ? 0.476 * size + 0.08 * small + 1.55 - up / 2 : 0.35 * size + high / 2 - up, maxWidth: '100%' }}>
+      <div style={{ fontFamily: face, fontSize: size, color: l.color ?? callout.color, fontWeight: l.bold ? 700 : 400, fontStyle: l.italic ? 'italic' : undefined }}>{say(data.rows[0], at, data.fields[at], l, undefined, true) || '(Blank)'}</div>
+      {named && <div style={{ marginTop: 0.25 * small + 8 - high + up, fontFamily: font(c.fontFamily), fontSize: small, color: c.color, fontWeight: c.bold ? 700 : 400 }}>{data.fields[at]?.label}</div>}
+    </div></div>);
 }
 
 // The cards of one visual or of one of its groups, one for every value.
 function Tiles({ cards, width, height, o, raw, data, theme, report, trend }) {
-  const own = Object.assign({}, ...(raw.layout ?? []).filter(e => e.id === undefined)), layout = { ...pick(o.layout), cellPadding: 8, ...own }, refsAt = pick(raw.referenceLabelLayout), right = refsAt.position === 'right' && (raw.referenceLabel ?? []).some(e => e.value !== undefined);
-  const { columns, w, h, style } = arrange(cards.length, layout.orientation ?? 2, layout.columnCount ?? (layout.orientation === 0 ? 5 : cards.length), layout.rowCount ?? 3, layout.cellPadding ?? 0, { width, height });
+  const own = Object.assign({}, ...(raw.layout ?? []).filter(e => e.id === undefined)), layout = { ...pick(o.layout), ...(!theme.classic && { cellPadding: 8 }), ...own }, outer = layout.paddingUniform ?? 0, refsAt = pick(raw.referenceLabelLayout), right = refsAt.position === 'right' && (raw.referenceLabel ?? []).some(e => e.value !== undefined);
+  const { columns, w, h, style } = arrange(cards.length, layout.orientation ?? 2, layout.columnCount ?? (layout.orientation === 0 ? 5 : cards.length), layout.rowCount ?? 3, layout.cellPadding ?? 0, { width: width - 2 * outer, height: height - 2 * outer }); // outer: the air around all cards, 12 pixels in the themes before Fluent2
   return (
-    <div style={{ width, height, flex: 'none', ...style }}>
+    <div style={{ width, height, flex: 'none', padding: outer, ...style }}>
       {cards.map(({ c, r, i }, k) => {
         const at = { col: c, row: r, data }, get = g => pick(raw[g], 'default', at);
         const value = get('value'), label = get('label'), padding = get('padding'), outline = get('outline'), back = get('fillCustom'), image = get('cardImage').show ? get('cardImage') : get('image'), divider = get('divider'), shape = get('shapeCustomRectangle'), accent = get('accentBar');
-        const inside = padding.paddingSelection === 'Custom' || padding.leftMargin !== undefined ? [padding.topMargin, padding.rightMargin, padding.bottomMargin, padding.leftMargin].map(n => (n ?? 0) + 'px').join(' ') : `${padding.paddingUniform ?? layout.paddingUniform ?? 0}px`;
+        const inside = padding.paddingSelection === 'Custom' || padding.leftMargin !== undefined ? [padding.topMargin, padding.rightMargin, padding.bottomMargin, padding.leftMargin].map(n => (n ?? 0) + 'px').join(' ') : `${padding.paddingUniform ?? 0}px`, apart = pick(raw.spacing, 'default', at).verticalSpacing ?? 2;
         const refs = [...new Set((raw.referenceLabel ?? []).filter(e => e.col === c && e.value !== undefined).map(e => e.id))].map(id => ({ id, order: raw.referenceLabel.find(e => e.id === id).order ?? 0, ...pick(raw.referenceLabel.filter(e => e.id === id || e.id === 'default'), id, at) })).sort((a, b) => a.order - b.order);
         const side = label.position !== 'aboveValue' && label.position !== undefined ? 'below' : 'above', align = value.horizontalAlignment ?? label.horizontalAlignment ?? 'left', cut = { overflow: 'hidden', textOverflow: 'ellipsis' };
-        const caption = label.show !== false && <div style={{ fontFamily: font(label.fontFamily), fontSize: pt(label.fontSize ?? 10.5), color: label.fontColor, fontWeight: label.bold ? 700 : 400, textAlign: align, whiteSpace: label.textWrap === true ? 'pre-wrap' : 'pre', ...cut }}>{label.text ?? data.fields[c].label}</div>;
+        const caption = label.show !== false && <div style={{ lineHeight: refs.length ? undefined : 'normal', marginTop: side === 'below' && value.show !== false && !refs.length ? apart : undefined, fontFamily: font(label.fontFamily), fontSize: pt(label.fontSize ?? 10.5), color: label.fontColor, fontWeight: label.bold ? 700 : 400, textAlign: align, whiteSpace: label.textWrap === true ? 'pre-wrap' : 'pre', ...cut }}>{label.text ?? data.fields[c].label}</div>;
         const url = image.show !== false && resource(report, image.imageData ?? image.imageUrl ?? image.image?.image?.url), across = image.position === 'Left' || image.position === 'right' || image.position === 'Right';
         const alone = value.show === false && !caption && !refs.length;
         const picture = url && <img src={url} alt="" style={{ flex: 'none', objectFit: 'contain', ...(alone ? { width: '100%', height: '100%', objectFit: image.fit === 'Normal' ? 'scale-down' : 'contain' } : across ? { width: image.fixedSize === false && image.imageAreaSize ? `${image.imageAreaSize}%` : undefined, maxWidth: '50%', maxHeight: '100%' } : { maxWidth: '100%', height: image.imageHeight ?? `${image.imageAreaSize ?? 20}%` }) }} />;
@@ -38,7 +40,7 @@ function Tiles({ cards, width, height, o, raw, data, theme, report, trend }) {
         const rule = divider.show !== false && `${divider.dividerWidth ?? 1}px solid ${alpha(divider.dividerColor ?? '#E6E6E6', divider.dividerTransparency)}`;
         const main = <>
           {side === 'above' && caption}
-          {value.show !== false && <div style={{ fontFamily: font(value.fontFamily), fontSize: pt(value.fontSize ?? 27), lineHeight: refs.length && !right ? 1 : undefined, color: value.fontColor, fontWeight: value.bold ? 700 : 400, fontStyle: value.italic ? 'italic' : undefined, textAlign: align, whiteSpace: value.textWrap === false ? 'nowrap' : 'pre-wrap', ...cut }}>{say(r, c, data.fields[c], value, '--')}</div>}
+          {value.show !== false && <div style={{ fontFamily: font(value.fontFamily), fontSize: pt(value.fontSize ?? 27), lineHeight: !refs.length ? 'normal' : right ? undefined : 1, marginTop: side === 'above' && caption && !refs.length ? apart : undefined, color: value.fontColor, fontWeight: value.bold ? 700 : 400, fontStyle: value.italic ? 'italic' : undefined, textAlign: align, whiteSpace: value.textWrap === false ? 'nowrap' : 'pre-wrap', ...cut }}>{say(r, c, data.fields[c], value, '--')}</div>}
           {side === 'below' && caption}</>;
         const extra = refs.map(ref => {
           const s = pick((raw.referenceLabelValue ?? []).map(e => e.col === c && e.id !== ref.id && e.id !== 'default' && e.id !== undefined ? { ...e, id: 'other' } : e), ref.id, at), t = pick(raw.referenceLabelTitle, ref.id, at);
@@ -47,7 +49,7 @@ function Tiles({ cards, width, height, o, raw, data, theme, report, trend }) {
           return <div key={ref.id} style={{ textAlign: align, whiteSpace: right ? 'pre' : 'pre-wrap', lineHeight: right ? lineHeight : 1, ...(right && { display: 'flex', justifyContent: 'space-between' }) }}>{name && <span title={right ? name : undefined} style={{ fontFamily: font(t.titleFontFamily), fontSize: pt(t.titleFontSize ?? 10.5), color: t.titleFontColor, ...(right && { ...cut, maxWidth: '50%' }) }}>{name}{right ? '' : ' '}</span>}{shown}</div>;
         });
         const accentBar = accent.show === true && <i style={{ position: 'absolute', background: accent.color, ...(accent.position === 'Bottom' ? { left: 0, right: 0, bottom: 0, height: accent.width ?? 2 } : accent.position === 'Top' ? { left: 0, right: 0, top: 0, height: accent.width ?? 2 } : { left: 0, top: 0, bottom: 0, width: accent.width ?? 2 }) }} />;
-        const look = { ...surface({ ...back, show: back.show ?? layout.backgroundShow }, { ...outline, show: outline.show ?? false, weight: outline.weight ?? 1 }), borderRadius: radius(shape, w, h), ...(layout.style === 'Table' && k % columns && { borderLeft: '1px solid #E1DFDD' }), display: 'flex', minWidth: 0, position: 'relative', overflow: 'hidden' };
+        const look = { ...surface({ ...back, show: back.show ?? layout.backgroundShow }, { ...outline, show: outline.show ?? true, weight: outline.weight ?? 1 }), borderRadius: radius(shape, w, h), ...(layout.style === 'Table' && k % columns && { borderLeft: '1px solid #E1DFDD' }), display: 'flex', minWidth: 0, position: 'relative', overflow: 'hidden' };
         const half = { flex: '1 1 0', minWidth: 0, minHeight: 0, padding: inside, display: 'flex', flexDirection: 'column', justifyContent: 'center' };
         // Extra values at the right, or a small chart below, take half of the tile. In a low one the texts stay whole and use the padding, as in Desktop.
         if (right || line) return (
@@ -96,13 +98,13 @@ function Spark({ rows, at, width, height, color, line }) {
     <path d={lineShape().curve(curve).defined(defined).x(x).y(y)(rows)} fill="none" stroke={color} strokeWidth={line.lineWidth ?? 2} strokeDasharray={DASH[line.lineStyle]} /></svg>;
 }
 
-export function MultiRowCard({ o, data, theme }) {
+export function MultiRowCard({ o, data, theme, area }) {
   const card = pick(o.card), title = pick(o.cardTitle), label = pick(o.dataLabels), small = pick(o.categoryLabels), at = data.fields.flatMap((f, i) => f.role === 'Values' ? [i] : []), texts = at.filter(i => data.fields[i].type === 'string'), head = texts.length === 1 ? texts[0] : undefined, rest = at.filter(i => i !== head);
-  const text = (s, size) => ({ fontFamily: font(s.fontFamily), fontSize: pt(s.fontSize ?? size), color: s.color, fontWeight: s.bold ? 700 : 400, overflowWrap: 'anywhere' });
+  const columns = Math.max(1, Math.min(rest.length, Math.floor(area.width / 120))), text = (s, size) => ({ lineHeight: 'normal', fontFamily: font(s.fontFamily), fontSize: pt(s.fontSize ?? size), color: s.color, fontWeight: s.bold ? 700 : 400, overflowWrap: 'anywhere' });
   return (
     <div className="fill scroll">{data.rows.map((r, i) => (
-      <div key={i} data-i={i} style={{ padding: '0 0 0 9px', marginBottom: card.cardPadding ?? 10, background: card.cardBackground, borderLeft: card.barShow !== false ? `${card.barWeight ?? 4}px solid ${card.barColor ?? theme.dataColors[0]}` : undefined, borderBottom: card.outline && card.outline !== 'None' ? `${card.outlineWeight ?? 1}px solid ${card.outlineColor ?? '#E6E6E6'}` : undefined }}>
-        {head !== undefined && <div style={{ ...text(title, 11), marginBottom: 6 }}>{r['t' + head] || '(Blank)'}</div>}
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, max(80px, ${100 / Math.max(1, Math.min(6, rest.length))}%)), 1fr))` }}>{rest.map(c => <div key={c}><div style={text(label, 9)}>{r['t' + c] || '(Blank)'}</div>{small.show !== false && <div style={{ ...text(small, 9), lineHeight }}>{data.fields[c].label}</div>}</div>)}</div>
+      <div key={i} data-i={i} style={{ padding: `${head === undefined ? 1 : 0}px 0 0 10px`, marginBottom: card.cardPadding ?? 20, background: card.cardBackground, borderLeft: card.barShow !== false ? `${card.barWeight ?? 4}px solid ${card.barColor ?? theme.dataColors[0]}` : undefined, borderBottom: card.outline && card.outline !== 'None' ? `${card.outlineWeight ?? 1}px solid ${card.outlineColor ?? '#E6E6E6'}` : undefined }}>
+        {head !== undefined && <div style={{ ...text({ ...title, color: title.color ?? theme.dataColors[0] }, 11), marginBottom: 5 }}>{r['t' + head] || '(Blank)'}</div>}
+        <div style={{ display: 'grid', rowGap: 7, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>{rest.map(c => <div key={c}><div style={text(label, 9)}>{r['t' + c] || '(Blank)'}</div>{small.show !== false && <div title={data.fields[c].label} style={{ ...text(small, 9), overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{data.fields[c].label}</div>}</div>)}</div>
       </div>))}</div>);
 }

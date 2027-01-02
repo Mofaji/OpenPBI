@@ -193,11 +193,48 @@ test('cards have the units of Desktop', () => {
   for (const [value, format, text] of [...both, [1000, '#,0', '1,000'], [4321, '#,0', '4,321'], [9999, '#,0', '9,999'], [4321.56, '0.0', '4321.6'], [-4321, '#,0', '-4,321']]) assert.equal(say('Card', 'Values', value, format), text, `card: ${value} as ${format}`);
 });
 
+test('cards have their texts where Desktop has them', () => {
+  const style = html => [...html.matchAll(/<div[^>]*style="([^"]*)"[^>]*>([^<]+)</g)].map(m => ({ text: m[2], ...Object.fromEntries(m[1].split(';').map(x => x.split(/:(.*)/))) }));
+  // Older card: the foot of the value and that of its name, from the top of a card of 100 pixels. Value 28 and name 16.8 pixels high, then 32 and 16.
+  const card = (fontSize, small, o) => { const html = draw('Card', { fields: [{ role: 'Values', label: 'Amount', format: '#,0' }], rows: [{ p0: 3170, t0: '3,170' }] }, { o: { labels: [{ fontSize, fontFamily: 'Real' }], categoryLabels: [{ fontSize: small, fontFamily: 'Real', ...o }] } }), [value, name] = style(html), line = s => Math.round(1.079 * s) + Math.round(0.251 * s), up = s => Math.round(1.079 * s);
+    const s = fontSize * 4 / 3, l = small * 4 / 3, moved = +/top:(-?[\d.]+)px/.exec(html)[1], gap = name ? parseFloat(name['margin-top']) : 0, top = (100 - line(s) - (name ? gap + line(l) : 0)) / 2 + moved; return [top + up(s), name && top + line(s) + gap + up(l)]; };
+  const near = (got, seen, what) => assert.ok(got.every((n, i) => seen[i] === undefined ? n === undefined : Math.abs(n - seen[i]) < 1.5), `${what}: ${got}, in Desktop ${seen}`);
+  const feet = (s, l) => { const value = 50 + 0.476 * s - 0.71 * l - 2.45; return [value, value + 1.33 * l + 8]; }; // measured with ten sizes
+  near(card(21, 12.6), feet(28, 16.8), 'card'); near(card(24, 12), feet(32, 16), 'a card of the older themes'); near(card(45, 9), feet(60, 12), 'a large value'); near(card(21, 12.6, { show: false }), [50 + 0.35 * 28, undefined], 'without a name');
+  // Multi-row card: a column for every 120 pixels, names cut at their end, the title in the first colour of the data.
+  const many = (width, texts = 0) => draw('MultiRowCard', { fields: [...Array(texts).fill({ role: 'Values', label: 'Shop', type: 'string' }), ...['Amount', 'Rate', 'Orders'].map(label => ({ role: 'Values', label }))], rows: [Object.fromEntries(Array.from({ length: 4 }, (_, i) => [['p' + i, i], ['t' + i, 'T' + i]]).flat())] }, { area: { width, height: 200 }, o: { dataLabels: [{ fontFamily: 'Real', fontSize: 12.6 }], categoryLabels: [{ fontFamily: 'Real', fontSize: 12.6 }], cardTitle: [{ fontSize: 12, fontFamily: 'DIN' }], card: [{ barWeight: 2, barColor: '#BDBDBD' }] } });
+  assert.deepEqual([100, 200, 240, 359, 360, 900].map(w => +/repeat\((\d)/.exec(many(w))[1]), [1, 1, 2, 2, 3, 3]);
+  assert.match(many(200), /border-left:2px solid #BDBDBD/); assert.match(many(200, 1), /color:#118DFF[^>]*>T0</); assert.match(many(200), /text-overflow:ellipsis[^>]*>Amount</);
+  // New card: lines as high as their letters with 2 pixels between them; the older themes keep 12 pixels free around all cards.
+  const fields = ['A', 'B'].map(label => ({ role: 'Data', label, format: '#,0' })), tiles = (o, more) => draw('CardNew', { fields, rows: [{ p0: 1, p1: 2, t0: '1', t1: '2' }] }, { area: { width: 320, height: 100 }, o, ...more });
+  const [name, value] = style(tiles({})); assert.deepEqual([name['line-height'], value['line-height'], value['margin-top']], ['normal', 'normal', '2px']);
+  assert.match(tiles({ layout: [{ id: 'default', paddingUniform: 12, cellPadding: 12 }] }, { theme: { ...look, classic: true } }), /padding:12px[^"]*gap:12px[^"]*repeat\(2, 142px\);grid-auto-rows:76px/);
+});
+
 test('a KPI writes its value and its goal in full, unless the report chose a unit', () => {
   const fields = [{ role: 'Indicator', label: 'Sales', format: '#,0' }, { role: 'TrendLine', label: 'Month', type: 'int64' }, { role: 'Goal', label: 'Plan', format: '#,0' }], rows = [{ p0: 1, p1: 1, p2: 1 }, { p0: 1234567, p1: 2, p2: 1000000 }];
   const say = indicator => draw('Kpi', { fields, rows }, { o: indicator && { indicator: [indicator] } }).replace(/<[^>]*>/g, '|');
   for (const o of [undefined, { indicatorDisplayUnits: 0 }]) { assert.match(say(o), /\|1,234,567\|/); assert.match(say(o), /Goal: 1,000,000 \(\+23\.46%\)/); }
   assert.match(say({ indicatorDisplayUnits: 1000 }), /\|1,234\.57K\|.*Goal: 1,000K /);
+});
+
+test('a KPI has the looks of Desktop: its colours, its sign, the places of its lines', () => {
+  const kpi = (goals = [1000], o) => {
+    const fields = [{ role: 'Indicator', label: 'Sales', format: '#,0' }, { role: 'TrendLine', label: 'Month', type: 'int64' }, ...goals.map(() => ({ role: 'Goal', label: 'Plan', format: '#,0' }))], row = (v, m) => ({ p0: v, p1: m, t1: 'M' + m, ...Object.fromEntries(goals.map((g, i) => ['p' + (i + 2), g])) });
+    return draw('Kpi', { fields, rows: [row(700, 1), row(13095, 2)] }, { o: { indicator: [{ fontSize: 21, fontFamily: 'Real' }], goals: [{ fontSize: 12.6, fontFamily: 'Real' }], ...o } });
+  };
+  const area = html => /<path d="[^"]*" fill="([^"]*)" fill-opacity="([^"]*)"/.exec(html).slice(1), plain = html => html.replace(/<[^>]*>/g, '|').replace(/\|+/g, '|');
+  // The distance has thousands, two decimals and its sign.
+  assert.equal(plain(kpi()), '|13,095|✓|Goal: 1,000 (+1,209.50%)|'); assert.deepEqual(area(kpi()), ['#1AAB40', '0.2']);
+  // No goal: nothing to judge, so no colour and no sign. Several goals: neutral, without a distance.
+  assert.equal(plain(kpi([])), '|13,095|'); assert.deepEqual(area(kpi([])), ['var(--page-soft, #605E5C)', '0.2']); assert.match(kpi([]), /color:var\(--page-ink, #252423\)[^>]*>13,095/);
+  assert.equal(plain(kpi([42, 4000])), '|13,095|•|Goal: 42, 4,000|'); assert.deepEqual(area(kpi([42, 4000]))[0], '#D9B300');
+  assert.equal(plain(kpi([1000], { goals: [{ showGoal: false }] })), '|13,095|✓|(+1,209.50%)|');
+  // "Transparency" counts the other way round in Desktop: 0 cannot be seen.
+  assert.deepEqual([0, 50].map(transparency => area(kpi([1000], { trendline: [{ transparency }] }))[1]), ['0', '0.5']);
+  // Lines of the height of their letters, the goal moved up to the value: 10.6 pixels from the line of the value to the foot of its letters.
+  const [value, goal] = [...kpi().matchAll(/line-height:([\d.]+)px/g)].map(m => +m[1]); assert.deepEqual([value, goal], [37, 22]);
+  assert.match(kpi(), /top:-7\.\d+px/);
 });
 
 test('the arc of a gauge is as large and stands where it does in Desktop', () => {

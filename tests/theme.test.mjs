@@ -120,6 +120,10 @@ test('every text of a visual takes its size, letters and colour from its class, 
   assert.deepEqual(see('multiRowCard', 'dataLabels', [...words, 'color']), [13, 'Tahoma', '#FF00FF']);
   assert.deepEqual(see('multiRowCard', 'categoryLabels', [...words, 'color']), [9, 'Impact', '#AA00AA']);
   assert.deepEqual(see('multiRowCard', 'cardTitle', [...words, 'color']), [16, 'Verdana', undefined]); // in the first colour of the data
+  assert.deepEqual([see('multiRowCard', 'card', ['barColor']), see('multiRowCard', 'card', ['barColor'], { base: 'Fluent2-CY26SU10' })], [['#B3B0AD'], ['#BDBDBD']]);
+  // A new card has the letters of its classes, but not their colours. What the theme says about it wins.
+  assert.deepEqual([see('cardVisual', 'value', words), see('cardVisual', 'label', words)], [[30, "'Segoe UI Semibold', wf_segoe-ui_semibold, helvetica, arial, sans-serif"], [9, 'Impact']]);
+  assert.deepEqual([see('cardVisual', 'value', words, { base: 'Fluent2-CY26SU10' }), see('cardVisual', 'label', words, { base: 'Fluent2-CY26SU10' })], [[30, 'Georgia'], [12, 'Impact']]);
   for (const name of ['values', 'columnHeaders', 'rowHeaders']) assert.deepEqual(see('pivotTable', name, [...words, name === 'values' ? 'fontColorPrimary' : 'fontColor']), [12, 'Arial', '#252423'], name); // tables keep the text colour of the theme
   // Totals have the colour of the labels and the size of the values, unless the theme has letters of its own for what is bold.
   const bold = { own: { textClasses: { ...own.textClasses, boldLabel: size(15, 'Arial', '#00AA00') } } };

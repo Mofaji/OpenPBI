@@ -202,7 +202,7 @@ export function loadDefinition(root, model) {
     server, resources, renamed, packages: Object.fromEntries(Object.entries(packages).map(([guid, p]) => [guid, p.file])),
     browser: {
       landing: landingPageName ?? activePageName ?? pageOrder[0],
-      theme: { background: theme.colors.background, foreground: theme.colors.foreground, soft: theme.colors.foregroundNeutralSecondary, tableAccent: theme.colors.tableAccent, good: theme.colors.good, bad: theme.colors.bad, minimum: theme.colors.minimum, center: theme.colors.center, maximum: theme.colors.maximum, dataColors: theme.dataColors, text: theme.text, ...(theme.classic && { classic: true }) },
+      theme: { background: theme.colors.background, foreground: theme.colors.foreground, soft: theme.colors.foregroundNeutralSecondary, tableAccent: theme.colors.tableAccent, good: theme.colors.good, neutral: theme.colors.neutral, bad: theme.colors.bad, minimum: theme.colors.minimum, center: theme.colors.center, maximum: theme.colors.maximum, dataColors: theme.dataColors, text: theme.text, ...(theme.classic && { classic: true }) },
       pages, bookmarks: loadBookmarks(path.join(definition, 'bookmarks'), slicerKeys, model),
     },
   };
@@ -294,7 +294,7 @@ const LETTERS = {
   pieChart: [LEGEND, GREY], donutChart: [LEGEND, GREY, ['centerValue', 'callout']], funnel: [['categoryAxis', 'lightLabel'], ['percentBarLabel', 'lightLabel'], GREY], treemap: [LEGEND, ['categoryLabels', 'label', 'fontSize', 'fontFamily', ''], GREY],
   gauge: [['labels', 'largeLightLabel'], ['target', 'largeLightLabel'], ['calloutValue', 'largeLightLabel', '', '', 'color']],
   kpi: [['indicator', 'callout', 'fontSize', 'fontFamily', ''], ['goals', 'largeLabel', 'fontSize', 'fontFamily', 'goalFontColor'], ['lastDate', 'smallLabel', 'fontSize', 'lastDateFontFamily', 'lastDateFontColor']],
-  card: [['labels', 'callout'], ['categoryLabels', 'largeLightLabel']], multiRowCard: [['cardTitle', 'title', 'fontSize', 'fontFamily', ''], ['dataLabels', 'largeLabel'], ['categoryLabels', 'largeLightLabel']],
+  card: [['labels', 'callout'], ['categoryLabels', 'largeLightLabel']], cardVisual: [['value', 'callout', 'fontSize', 'fontFamily', ''], ['label', 'largeLightLabel', 'fontSize', 'fontFamily', '']], multiRowCard: [['cardTitle', 'title', 'fontSize', 'fontFamily', ''], ['dataLabels', 'largeLabel'], ['categoryLabels', 'largeLightLabel']],
   tableEx: TABLE(['values', 'columnHeaders'], ['total']), pivotTable: TABLE(['values', 'columnHeaders', 'rowHeaders'], ['rowTotal', 'columnTotal', 'subTotals']),
 };
 // unlike: a class whose size and letters are not worth saying again.
@@ -307,8 +307,8 @@ function lettersOf(type, text) {
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [v]]));
 }
 
-// The looks that Desktop has in its own code and in no theme file, all of them measured: the styles of tables, the rest of the arc of a gauge, and the tiles of a slicer in the themes before Fluent2. Every theme wins over them.
-function builtIn({ foreground: ink, background: paper, foregroundNeutralSecondary: soft, foregroundNeutralLight, backgroundLight, backgroundNeutral }, [first], text, classic) {
+// The looks that Desktop has in its own code and in no theme file, all of them measured: the styles of tables, the rest of the arc of a gauge, the bar beside a multi-row card, and the tiles of a slicer in the themes before Fluent2. Every theme wins over them.
+function builtIn({ foreground: ink, background: paper, foregroundNeutralSecondary: soft, foregroundNeutralLight, foregroundNeutralTertiary, backgroundLight, backgroundNeutral }, [first], text, classic) {
   const over = transparency => blend(ink, transparency, paper), light = { fontColor: ink, backColor: paper }, dark = { fontColor: paper, backColor: ink }, quiet = { fontColor: soft, backColor: paper }, turns = { fontColorPrimary: paper, fontColorSecondary: ink };
   const one = { backColorPrimary: paper, backColorSecondary: paper }, flashy = { backColorPrimary: blend(first, 60, paper), backColorSecondary: blend(first, 20, paper) };
   const lines = color => ({ gridHorizontalColor: color, gridVerticalColor: color }), style = (rowPadding, head, side, end, values, grid) => { const ends = [{ ...end, applyToHeaders: end === dark }]; return { grid: [{ rowPadding, ...grid }], columnHeaders: [head], rowHeaders: [side], total: [end], rowTotal: ends, columnTotal: ends, values: [values] }; };
@@ -327,7 +327,7 @@ function builtIn({ foreground: ink, background: paper, foregroundNeutralSecondar
   });
   // The tiles of a slicer. They name a state, so they win over settings of the report that name none.
   const tiles = { value: [{ $id: 'default', fontSize: text.title.fontSize, fontColor: ink }], fillCustom: [{ $id: 'default', fillColor: paper }], outline: [{ $id: 'default', lineColor: '#B3B0AD', weight: 1 }], image: [{ $id: 'default', show: false }] };
-  return { tableEx: tables(true), pivotTable: tables(false), gauge: { '*': { dataPoint: [{ backgroundFill: backgroundLight }] } }, ...(classic && { advancedSlicerVisual: { '*': tiles } }) };
+  return { tableEx: tables(true), pivotTable: tables(false), gauge: { '*': { dataPoint: [{ backgroundFill: backgroundLight }] } }, multiRowCard: { '*': { card: [{ barColor: foregroundNeutralTertiary }] } }, ...(classic && { advancedSlicerVisual: { '*': tiles } }) };
 }
 function loadTheme(root, report) {
   const { baseTheme, customTheme } = report.themeCollection ?? {};
