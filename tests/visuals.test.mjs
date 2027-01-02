@@ -620,6 +620,13 @@ test('the axis below small multiples shows its own texts only', () => {
   for (const list of texts('barChart')) assert.ok(list.length > 1 && list.every(t => /^\d+$/.test(t)), `bars: ${list}`);
 });
 
+test('the highest value beside small multiples that scroll is whole', () => {
+  const fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Y', label: 'Sales' }], rows = Array.from({ length: 12 }, (_, o) => ['Ana', 'Ben'].map((n, k) => ({ p0: 'M' + o, t0: 'M' + o, o0: o, p1: n, t1: n, p2: 17 * o + k, t2: 's' }))).flat();
+  // Where the axis ends at its highest value, that text reaches over the upper edge of the chart.
+  const over = [200, 500].flatMap(height => [...draw('Cartesian', { fields, rows }, { area: { width: 260, height }, v: { type: 'columnChart' } }).matchAll(/<svg([^>]*)>((?:(?!<\/svg>).)*)<\/svg><div class="scroll"/g)].filter(m => [...m[2].matchAll(/<text[^>]* y="([\d.-]+)"/g)].some(t => +t[1] < 8)).map(m => m[1]));
+  assert.equal(over.length, 4); for (const svg of over) assert.match(svg, /overflow:visible/);
+});
+
 test('the scroll bar below columns is whole', () => {
   const fields = [{ role: 'Category', label: 'Shop', type: 'string' }, { role: 'Y', label: 'Sales' }], rows = Array.from({ length: 200 }, (_, i) => ({ p0: 'S' + i, t0: 'S' + i, p1: 9, t1: '9' }));
   const box = type => /class="scroll" style="([^"]*)"/.exec(draw('Cartesian', { fields, rows }, { v: { type } }))[1];
