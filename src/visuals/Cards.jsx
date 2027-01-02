@@ -107,7 +107,7 @@ export function MultiRowCard({ o, data, theme, area }) {
   return (
     <div className="fill scroll" style={{ overflowX: 'hidden' }}>{data.rows.map((r, i) => (
       <div key={i} data-i={i} style={{ padding: `${head === undefined ? 1 : 0}px 0 0 ${air}px`, marginBottom: card.cardPadding ?? 20, background: card.cardBackground, borderLeft: bar ? `${bar}px solid ${card.barColor ?? theme.dataColors[0]}` : undefined, borderBottom: card.outline && card.outline !== 'None' ? `${card.outlineWeight ?? 1}px solid ${card.outlineColor ?? '#E6E6E6'}` : undefined }}>
-        {head !== undefined && <div style={{ ...text({ ...title, color: title.color ?? theme.dataColors[0] }, 11), marginBottom: 5, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{r['t' + head] || '(Blank)'}</div>}
+        {head !== undefined && <div style={{ ...text({ ...title, color: title.color ?? theme.dataColors[0] }, 11), marginBottom: rest.length ? 5 : 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{r['t' + head] || '(Blank)'}</div>}
         <div style={{ width: area.width - air - bar, display: 'grid', rowGap: 7, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>{rest.map(c => <div key={c} style={{ paddingRight: 20, minWidth: 0 }}><div style={text(label, 9)}>{r['t' + c] || '(Blank)'}</div>{small.show !== false && <div title={data.fields[c].label} style={{ ...text(small, 9), overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{data.fields[c].label}</div>}</div>)}</div>
       </div>))}</div>);
 }

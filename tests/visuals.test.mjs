@@ -221,6 +221,8 @@ test('the only text of a multi-row card is its title, also when it is a measure'
   const colorOf = (html, text) => new RegExp(`<div style="([^"]*)">${text}</div>`).exec(html)[1];
   assert.match(colorOf(card(['01 / 07']), 'RANK 01 / 07'), /(?=.*color:#111111)(?=.*white-space:nowrap)(?=.*text-overflow:ellipsis)/); // on one line, its end is cut
   for (const text of ['RANK 01', 'RANK 02']) assert.match(colorOf(card(['01', '02']), text), /color:#222222/); // of two texts none is the title
+  // A title alone has no gap below it, which would give a low card a scroll bar.
+  const alone = draw('MultiRowCard', { fields: [{ role: 'Values', label: 'Rank' }], rows: [{ p0: 'RANK 01', t0: 'RANK 01' }] }, { area: { width: 240, height: 30 } }); assert.match(colorOf(alone, 'RANK 01'), /margin-bottom:0/); assert.match(colorOf(card(['01']), 'RANK 01'), /margin-bottom:5px/);
   // Without the bar the texts begin at the edge.
   const edge = o => /data-i="0" style="padding:\d+px 0 0 (\d+)/.exec(card(['01'], o))[1]; assert.deepEqual([edge(), edge({ card: [{ barShow: false }] })], ['10', '0']);
 });
