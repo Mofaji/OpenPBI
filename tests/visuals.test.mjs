@@ -921,4 +921,7 @@ test('the small line of a new card has the axis of Desktop', () => {
   // No area unless the report asks for it, no line in a card that has no room for it, and a line of equal values stands in the middle.
   assert.equal(card(200, one).paths.length, 1); assert.match(card(200, one, { fillArea: true }).paths[0][2], /fill="[^"]*1[9a][^"]*"/i); assert.equal(card(96, one).paths.length, 0); assert.equal(card(100, one).paths.length, 1);
   assert.deepEqual(card(200, [5, 5, 5]).points.map(p => p[1]), [34, 34, 34]);
+  // Every value has its own colour of the data.
+  const both = draw('CardNew', { fields: [{ role: 'Data', label: 'Amount' }, { role: 'Data', label: 'Rate' }, { role: 'TrendVisualCategory', label: 'Month', type: 'string' }], rows: one.map((n, i) => ({ p0: n, t0: 'x', p1: n, t1: 'x', p2: 'M' + i, t2: 'M' + i })) }, { area: { width: 400, height: 200 }, v: { type: 'cardVisual' } });
+  assert.deepEqual([...both.matchAll(/stroke="(#\w+)"/g)].map(m => m[1]), look.dataColors);
 });

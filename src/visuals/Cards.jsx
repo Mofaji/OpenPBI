@@ -37,7 +37,7 @@ function Tiles({ cards, width, height, o, raw, data, theme, report, trend }) {
         const url = image.show !== false && resource(report, image.imageData ?? image.imageUrl ?? image.image?.image?.url), across = image.position === 'Left' || image.position === 'right' || image.position === 'Right';
         const alone = value.show === false && !caption && !refs.length;
         const picture = url && <img src={url} alt="" style={{ flex: 'none', objectFit: 'contain', ...(alone ? { width: '100%', height: '100%', objectFit: image.fit === 'Normal' ? 'scale-down' : 'contain' } : across ? { width: image.fixedSize === false && image.imageAreaSize ? `${image.imageAreaSize}%` : undefined, maxWidth: '50%', maxHeight: '100%' } : { maxWidth: '100%', height: image.imageHeight ?? `${image.imageAreaSize ?? 20}%` }) }} />;
-        const line = trend >= 0 && data.rows.length > 1 && pick(raw.lineTrendVisual, undefined, at), stroke = line && (pick((raw.cartesianTrendVisual ?? []).map(e => ({ ...e, id: undefined })).filter(e => e.col === undefined || e.col === c || e.seriesColor === undefined), undefined, at).seriesColor ?? theme.dataColors[0]);
+        const line = trend >= 0 && data.rows.length > 1 && pick(raw.lineTrendVisual, undefined, at), stroke = line && (pick((raw.cartesianTrendVisual ?? []).map(e => ({ ...e, id: undefined })).filter(e => e.col === undefined || e.col === c || e.seriesColor === undefined), undefined, at).seriesColor ?? theme.dataColors[k % theme.dataColors.length]);
         const rule = divider.show !== false && `${divider.dividerWidth ?? 1}px solid ${alpha(divider.dividerColor ?? '#E6E6E6', divider.dividerTransparency)}`;
         const main = <>
           {side === 'above' && caption}
