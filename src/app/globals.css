@@ -470,6 +470,13 @@ section.warn { margin: 14px 0 18px; } section.warn p { margin: 0; } .warn captio
 .visual .track input { position: absolute; inset: 0; width: 100%; height: 26px; margin: 0; padding: 0; appearance: none; background: none; pointer-events: none; }
 .visual .track input::-webkit-slider-thumb { appearance: none; pointer-events: auto; width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 2px solid var(--color); cursor: grab; }
 .visual .track input::-moz-range-thumb { box-sizing: border-box; pointer-events: auto; width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 2px solid var(--color); cursor: grab; }
+.visual .stiff { padding-top: 5px; gap: 2.5px; }
+.visual .stiff .boxes { flex-wrap: nowrap; margin-right: -4px; overflow: hidden; }
+.visual .stiff .box { flex: none; }
+.visual .stiff .track { margin: 0 -4.5px 0 -10.5px; }
+.visual .stiff .track i { left: 10.5px; right: 10.5px; }
+.visual .stiff .track input::-webkit-slider-thumb { width: 21px; height: 17px; border: 0; border-radius: 0; background: linear-gradient(var(--color) 0 0) center / 5px 100% no-repeat; }
+.visual .stiff .track input::-moz-range-thumb { width: 21px; height: 17px; border: 0; border-radius: 0; background: linear-gradient(var(--color) 0 0) center / 5px 100% no-repeat; }
 .visual .picked { display: flex; align-items: center; gap: 9px; font-size: 15px; }
 .visual .picked button { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid #c8c6c4; border-radius: 4px; background: #fff; color: #605e5c; }
 .visual .relative { padding: 6px 10px 0 8px; }

@@ -134,6 +134,9 @@ function Box({ value, date, format, label, off, look, theme, onPick }) {
     {date && <i><Calendar /><input type="date" tabIndex={-1} aria-hidden disabled={off} value={dayStart(value).slice(0, 10)} onChange={e => e.target.value && onPick(day(e.target.value))} /></i>}</span>;
 }
 
+// With "responsive" off Desktop keeps the boxes on one line, and the slider has narrow handles.
+const rangeOf = o => pick(o.general).responsive === false ? 'range stiff' : 'range';
+
 // From one value to another. The slider and the boxes work in numbers; a date is the number of its day.
 function Range({ mode, o, items, chosen, onSelect, name, date, format, theme }) {
   const number = x => date ? day(x) : x, [low, high] = [items[0], items.at(-1)].map(i => number(i.value[0])), limit = n => Math.max(low, Math.min(high, n));
@@ -145,7 +148,7 @@ function Range({ mode, o, items, chosen, onSelect, name, date, format, theme }) 
   const move = (side, n) => { const next = [...at]; next[side] = limit(n); if (next[0] > next[1]) next[1 - side] = next[side]; setAt(next); return next; };
   const boxes = <div className="boxes">{[0, 1].map(side => <Box key={side} value={at[side]} date={date} format={format} label={`${name}: ${side ? 'to' : 'from'}`} off={!sides.includes(side)} look={input} theme={theme} onPick={n => send(move(side, n))} />)}</div>;
   return (
-    <div className="range">
+    <div className={rangeOf(o)}>
       {picker ? <div className="picked"><button type="button" aria-expanded={open} aria-label="Choose dates" onClick={() => setOpen(!open)}><Calendar size={18} /></button>{open ? boxes : <span>{at[0] === low && at[1] === high ? 'No filters applied' : at.map(dayText).join(' - ')}</span>}</div> : boxes}
       {s.show !== false && <div className="track" style={{ '--color': s.color ?? (theme.classic ? SOFT : INK), '--rest': s.secondaryLineColor ?? '#C8C6C4', '--from': (sides.includes(0) ? part(at[0]) : 0) + '%', '--to': (sides.includes(1) ? part(at[1]) : 100) + '%' }}><i />
         {sides.map(side => <input key={side} type="range" min={low} max={high} step={whole ? 1 : (high - low) / 1000 || 1} aria-label={`${name}: ${side ? 'to' : 'from'}`} aria-valuetext={date ? dayText(at[side]) : String(at[side])} value={at[side]} onChange={e => move(side, Number(e.target.value))} onPointerUp={() => send(at)} onKeyUp={() => send(at)} />)}
@@ -159,7 +162,7 @@ function Single({ o, items, chosen, onSelect, name, date, note, theme }) {
   useEffect(() => setAt(saved), [saved]);
   const near = n => list.reduce((best, x, i) => Math.abs((date ? day(x) : x) - n) < Math.abs((date ? day(list[best]) : list[best]) - n) ? i : best, 0), send = i => { setAt(i); onSelect([[list[i]]]); };
   return (
-    <div className="range">
+    <div className={rangeOf(o)}>
       <div className="boxes"><Box value={date ? day(list[at]) : list[at]} date={date} format={undefined} label={name} look={pick(o.numericInputStyle)} theme={theme} onPick={n => send(near(n))} /></div>
       {s.show !== false && <div className="track" style={{ '--color': s.color ?? (theme.classic ? SOFT : INK), '--rest': s.secondaryLineColor ?? '#C8C6C4', '--from': '0%', '--to': (last ? at / last * 100 : 0) + '%' }}><i />
         <input type="range" min="0" max={last} step="1" aria-label={name} aria-valuetext={String(date ? dayText(day(list[at])) : list[at])} value={at} onChange={e => setAt(Number(e.target.value))} onPointerUp={() => send(at)} onKeyUp={() => send(at)} /></div>}

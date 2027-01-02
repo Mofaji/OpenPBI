@@ -876,6 +876,8 @@ test('slicers have the looks of Desktop: a header, square marks, the letters of 
 
 test('boxes of a slicer grow with their letters, and a period that nobody chose filters nothing', () => {
   const theme = { ...look, text: { smallLabel: { fontSize: 9, fontFace: 'Georgia', color: '#333333' } } }, between = (o, more) => draw('Slicer', { fields: [{ role: 'Values', label: 'Steps', type: 'int64' }], rows: [1, 9].map(n => ({ p0: n, t0: String(n) })) }, { o: { data: [{ mode: 'Between' }], ...o }, v: { type: 'slicer', range: true }, theme, chosen: [], ...more });
+  // With "responsive" off the two boxes stay on one line, and the slider has narrow handles close below them.
+  const stiff = responsive => /class="range stiff"/.test(between({ ...(responsive !== undefined && { general: [{ responsive }] }) })); assert.deepEqual([stiff(), stiff(true), stiff(false)], [false, false, true]);
   assert.match(between(), /class="box" style="font-family:Georgia[^"]*font-size:12px;color:#333333/); assert.match(between({ numericInputStyle: [{ textSize: 14 }] }), /class="box" style="[^"]*font-size:18\.6/);
   const line = classic => /--color:([^;]*)/.exec(between({}, { theme: { ...theme, classic } }))[1]; assert.equal(line(), 'var(--page-ink, #252423)'); assert.equal(line(true), 'var(--page-soft, #605E5C)');
   const last = data => draw('Slicer', { fields: [{ role: 'Values', label: 'Day', type: 'dateTime' }], rows: [] }, { o: { data: [{ mode: 'Relative', ...data }] }, v: { type: 'slicer' }, theme, chosen: [] });
