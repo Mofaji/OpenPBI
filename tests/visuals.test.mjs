@@ -216,6 +216,15 @@ test('cards have their texts where Desktop has them', () => {
   assert.match(many(200), /padding-right:20px[^>]*>/); assert.match(many(240), /overflow-x:hidden/); assert.match(many(240), /width:228px/);
 });
 
+test('the only text of a multi-row card is its title, also when it is a measure', () => {
+  const card = (texts, o = {}) => draw('MultiRowCard', { fields: [...texts, 'Amount'].map(label => ({ role: 'Values', label })), rows: [Object.fromEntries([...texts.map(t => 'RANK ' + t), 5].flatMap((v, i) => [['p' + i, v], ['t' + i, String(v)]]))] }, { area: { width: 240, height: 100 }, o: { cardTitle: [{ color: '#111111' }], dataLabels: [{ color: '#222222' }], ...o } });
+  const colorOf = (html, text) => new RegExp(`<div style="([^"]*)">${text}</div>`).exec(html)[1];
+  assert.match(colorOf(card(['01 / 07']), 'RANK 01 / 07'), /(?=.*color:#111111)(?=.*white-space:nowrap)(?=.*text-overflow:ellipsis)/); // on one line, its end is cut
+  for (const text of ['RANK 01', 'RANK 02']) assert.match(colorOf(card(['01', '02']), text), /color:#222222/); // of two texts none is the title
+  // Without the bar the texts begin at the edge.
+  const edge = o => /data-i="0" style="padding:\d+px 0 0 (\d+)/.exec(card(['01'], o))[1]; assert.deepEqual([edge(), edge({ card: [{ barShow: false }] })], ['10', '0']);
+});
+
 test('a KPI writes its value and its goal in full, unless the report chose a unit', () => {
   const fields = [{ role: 'Indicator', label: 'Sales', format: '#,0' }, { role: 'TrendLine', label: 'Month', type: 'int64' }, { role: 'Goal', label: 'Plan', format: '#,0' }], rows = [{ p0: 1, p1: 1, p2: 1 }, { p0: 1234567, p1: 2, p2: 1000000 }];
   const say = indicator => draw('Kpi', { fields, rows }, { o: indicator && { indicator: [indicator] } }).replace(/<[^>]*>/g, '|');
