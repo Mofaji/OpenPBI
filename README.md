@@ -503,6 +503,7 @@ To restore, stop the website, remove the old `data` folder, and copy what is in 
 - Files over 100 MB
 - Sign-in with Microsoft, email subscriptions, and export for viewers
 - Object-level security
+- Show every row of a large table. A chart draws up to 3,500 rows, a table or a slicer 1,000, and a matrix 10,000 cells. When there are more, a line of text says so
 - Make very complex measures quick. They run apart from the website, so other reports stay fast, but a visual that needs more than 60 seconds shows a message instead. Plan 4 GB of memory for reports like that
 
 Known gaps in the drawing: maps have no street background, forecasts use an own calculation and can differ from Desktop by some percent, anomalies are left out, text that Microsoft's analysis writes in a smart narrative is replaced by a note, and bookmarks do not change filters.
