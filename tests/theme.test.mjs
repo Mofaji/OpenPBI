@@ -105,7 +105,8 @@ test('every text of a visual takes its size, letters and colour from its class, 
   for (const type of ['lineChart', 'areaChart', 'ribbonChart', 'waterfallChart']) assert.deepEqual(see(type, 'labels', [...words, 'color']), tiny, type);
   assert.deepEqual(see('scatterChart', 'categoryLabels', [...words, 'color']), tiny);
   // The labels of columns, bars, pies and funnels keep their grey, or the colour that can be read on a bar.
-  for (const type of ['clusteredColumnChart', 'barChart', 'pieChart', 'funnel', 'lineClusteredColumnComboChart']) assert.deepEqual(see(type, 'labels', [...words, 'color']), [7, 'Courier', undefined], type);
+  for (const type of ['clusteredColumnChart', 'barChart', 'pieChart', 'lineClusteredColumnComboChart']) assert.deepEqual(see(type, 'labels', [...words, 'color']), [7, 'Courier', undefined], type);
+  assert.deepEqual(see('funnel', 'labels', [...words, 'color']), [...light.slice(0, 2), undefined], 'the values of a funnel are as large as its names');
   assert.deepEqual(see('donutChart', 'centerValue', [...words, 'color']), [30, 'Georgia', '#880000']);
   for (const name of ['categoryAxis', 'percentBarLabel']) assert.deepEqual(see('funnel', name, [...words, 'color']), light, name);
   assert.deepEqual(see('treemap', 'categoryLabels', [...words, 'color']), [12, 'Arial', undefined]);
