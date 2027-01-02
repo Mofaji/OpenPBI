@@ -805,13 +805,13 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   const gridline = (axis, at, upright) => axis.gridlineShow !== false && !cell?.empty && chart.grid.unshift({ ...(upright ? { x1: at, x2: at, y1: plot.top, y2: startY } : { x1: plot.left, x2: endX, y1: at, y2: at }), stroke: alpha(axis.gridlineColor ?? '#E6E6E6', axis.gridlineTransparency), strokeWidth: axis.gridlineThickness ?? 1, strokeDasharray: DASH[axis.gridlineStyle] });
   const valText = { size: valSize, family: valFont, color: val.labelColor ?? SOFT, bold: val.bold, italic: val.italic }, catText = { size: catSize, family: catFont, color: cat.labelColor ?? SOFT, bold: cat.bold, italic: cat.italic };
   // In a grid of small multiples only the outer charts write down the axes.
-  const placed = cell?.last !== undefined, edge = placed ? cell.end : endX, tellVal = showVal && (!placed || (flat ? cell.last : cell.first)), tellCat = showCat && (!placed || (flat ? cell.first : cell.last)), zoomed = sliders.value && !flat ? 15.5 : 0;
+  const placed = cell?.last !== undefined, atSide = !placed || cell.first && !cell.last, atFoot = !placed || cell.last /* which texts a small multiple or the axis below them shows */, edge = placed ? cell.end : endX, tellVal = showVal && (flat ? atFoot : atSide), tellCat = showCat && (flat ? atSide : atFoot), zoomed = sliders.value && !flat ? 15.5 : 0;
   const valueTicks = flat ? ticksOf(yScale, sideward(plot.width), log) : ticksOf(yScale, climb(), log), sayValue = axisText(valueTicks, yUnits, log);
   if (showVal) for (const t of valueTicks) {
     gridline(val, yScale(t), flat);
     if (tellVal) chart.texts.push(flat ? { ...valText, x: yScale(t), y: startY + 7 + valSize * 0.4, anchor: 'middle', text: sayValue(t), foot: true } : { ...valText, x: right ? edge + 10 : placed ? cell.left - 10 : plot.left - 10, y: yScale(t), anchor: right ? 'start' : 'end', text: sayValue(t), side: right ? 'right' : 'left' });
   }
-  if (showSec) {
+  if (showSec && atSide) {
     const { ticks, say } = second(), look = { ...valText, size: secSize, color: sec.secLabelColor ?? SOFT, side: 'right' };
     for (const t of ticks) chart.texts.push({ ...look, x: edge + 10, y: y2Scale(t), text: say(t) });
     if (secTitle) chart.texts.push({ text: secTitle, size: secTitleSize, family: font(sec.secTitleFontFamily), color: sec.secTitleColor ?? INK, bold: sec.secTitleBold, italic: sec.secTitleItalic, anchor: 'middle', turn: -90, x: edge + 10 + Math.max(0, ...ticks.map(t => textWidth(say(t), secSize, valFont))) + 6 + secTitleSize / 2, y: plot.top + plot.height / 2, side: 'right' });

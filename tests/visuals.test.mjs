@@ -613,6 +613,13 @@ test('in small multiples a line can be read against the axis of its row, also ag
   assert.deepEqual(read('lineClusteredColumnComboChart', near, 2, { valueAxis: [{ secShow: true }] }), [true, true]);
 });
 
+test('the axis below small multiples shows its own texts only', () => {
+  const fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Y', label: 'Sales' }, { role: 'Y2', label: 'Share' }], rows = ['Jan', 'Feb'].flatMap((m, o) => ['Ana', 'Ben'].map((n, k) => ({ p0: m, t0: m, o0: o, p1: n, t1: n, p2: 10 * o + k, t2: 's', p3: o + k, t3: 's' })));
+  const texts = (type, n = 3) => belowOf(draw('Cartesian', { fields: fields.slice(0, n), rows }, { area: { width: 500, height: 400 }, v: { type } })).map(svg => [...svg.matchAll(/<text[^>]*>([^<]+)</g)].map(m => m[1])), months = ['Jan', 'Feb'];
+  for (const [type, n] of [['columnChart', 3], ['lineChart', 4]]) assert.deepEqual(texts(type, n), [months, months], type); // not the values of a row a second time, of which only a half is in view
+  for (const list of texts('barChart')) assert.ok(list.length > 1 && list.every(t => /^\d+$/.test(t)), `bars: ${list}`);
+});
+
 test('the scroll bar below columns is whole', () => {
   const fields = [{ role: 'Category', label: 'Shop', type: 'string' }, { role: 'Y', label: 'Sales' }], rows = Array.from({ length: 200 }, (_, i) => ({ p0: 'S' + i, t0: 'S' + i, p1: 9, t1: '9' }));
   const box = type => /class="scroll" style="([^"]*)"/.exec(draw('Cartesian', { fields, rows }, { v: { type } }))[1];
