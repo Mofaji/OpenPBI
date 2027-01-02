@@ -15,7 +15,7 @@ import { barOf, best, layout, open, remove, resolve, split, start, swap } from '
 // The visuals themselves, drawn as text. Without a browser every letter is 10 pixels wide, and only some fonts have the heights that they have in one. "Real" is as wide and as high as Segoe UI.
 register('./jsx.mjs', import.meta.url);
 const HIGH = { DIN: [0.8275, 0.2], Letters: [1.079, 0.251], Real: [1.079, 0.251] };
-const WIDE = new Map(Object.entries({ 242: 'il', 274: ' ', 313: 'f', 339: 't', 348: 'r', 357: 'J', 424: 's', 462: 'c', 471: 'L', 479: 'v', 484: 'y', 488: 'F', 497: 'k', 509: 'a', 523: 'e', 524: 'T', 531: 'S', 539: '0123456789', 560: 'P', 566: 'hnu', 573: 'B', 586: 'o', 588: 'pb', 589: 'dg', 619: 'C', 645: 'A', 701: 'D', 710: 'H', 723: 'w', 733: '…', 748: 'N', 754: 'O', 861: 'm', 898: 'M', 934: 'W' }).flatMap(([wide, letters]) => [...letters].map(l => [l, wide / 1000])));
+const WIDE = new Map(Object.entries({ 217: ',.', 242: 'il', 274: ' ', 313: 'f', 339: 't', 348: 'r', 357: 'J', 424: 's', 462: 'c', 471: 'L', 479: 'v', 484: 'y', 488: 'F', 497: 'k', 509: 'a', 523: 'e', 524: 'T', 531: 'S', 539: '0123456789', 560: 'P', 566: 'hnu', 573: 'B', 586: 'o', 588: 'pb', 589: 'dg', 619: 'C', 645: 'A', 701: 'D', 710: 'H', 723: 'w', 733: '…', 748: 'N', 754: 'O', 818: '%', 861: 'm', 898: 'M', 934: 'W' }).flatMap(([wide, letters]) => [...letters].map(l => [l, wide / 1000])));
 globalThis.document = { createElement: () => { const context = { measureText(t) { const [, size, family] = /([\d.]+)px "?(\w+)/.exec(this.font) ?? [], [up, down] = HIGH[family] ?? []; return { width: family === 'Real' ? [...String(t)].reduce((sum, l) => sum + WIDE.get(l) * size * (/^700/.test(this.font) ? 1.067 : 1), 0) : 10 * String(t).length, ...(up && { fontBoundingBoxAscent: up * size, fontBoundingBoxDescent: down * size }) }; } }; return { getContext: () => context }; } };
 const drawn = Object.assign({}, ...await Promise.all(['Cards', 'Cartesian', 'Parts', 'Slicers', 'Tables', 'Tree'].map(name => import(`../src/visuals/${name}.jsx`)))), look = { dataColors: ['#118DFF', '#12239E'], text: {} };
 const draw = (name, data, { o = {}, v, ui, ...props } = {}) => renderToStaticMarkup(createElement(drawn[name], { v: { id: 'v', o, ...v }, o: fill(o, data), raw: o, data, theme: look, area: { width: 320, height: 300 }, ui: { isOn: () => true, isPicked: () => false, memo: {}, spots: new Map(), tip() {}, menu() {}, ...ui }, ...props }));
@@ -200,11 +200,36 @@ test('a KPI writes its value and its goal in full, unless the report chose a uni
   assert.match(say({ indicatorDisplayUnits: 1000 }), /\|1,234\.57K\|.*Goal: 1,000K /);
 });
 
+test('the arc of a gauge is as large and stands where it does in Desktop', () => {
+  const own = { fontSize: 12.6, fontFamily: 'Real' };
+  const gauge = (width, height, { value = 3170, target, high, o } = {}) => {
+    const html = draw('Gauge', { fields: ['Y', ...(target === undefined ? [] : ['TargetValue']), ...(high === undefined ? [] : ['MaxValue'])].map(role => ({ role, label: role, format: '#,0' })), rows: [{ p0: value, p1: target ?? high, p2: high }] }, { area: { width, height }, o: { labels: [own], target: [own], ...o } });
+    const [, cx, foot] = /translate\(([\d.]+),([\d.]+)\)/.exec(html), R = /A([\d.]+),/.exec(html)[1], texts = Object.fromEntries([...html.matchAll(/<text x="([-\d.]+)" y="([-\d.]+)"[^>]*text-anchor="(\w+)"[^>]*>([^<]+)</g)].map(([, x, y, side, text]) => [text, [side, +x, +y]]));
+    return { R: +R, cx: +cx, foot: +foot, texts };
+  };
+  const wrong = [], check = (what, got, seen) => { if (!(Math.abs(got - seen) <= 1.6)) wrong.push(`${what}: ${got}, in Desktop ${seen}`); };
+  // 200 wide with a target: first the ends stand beside the foot, from 130 on below it.
+  for (const [height, R, foot] of [[60, 26, 54.7], [80, 47, 74.1], [100, 65.5, 92.3], [120, 65.5, 101.5], [130, 75, 98], [140, 86, 107.5], [150, 97, 118], [160, 100, 124.3], [190, 100, 137.5]]) {
+    const g = gauge(200, height, { target: 4000 }); check(`radius in ${height}`, g.R, R); check(`foot in ${height}`, g.foot, foot);
+    assert.deepEqual([g.texts['0'][0], g.texts['6,340'][0]], height < 130 ? ['end', 'start'] : ['start', 'end'], `${height} high`);
+  }
+  for (const [width, height, R, foot] of [[239, 136, 103.4, 103], [261, 174, 130, 135], [240, 190, 120, 140]]) { const g = gauge(width, height); check(`radius in ${width} x ${height}`, g.R, R); check(`foot in ${width} x ${height}`, g.foot, foot); }
+  check('radius in a flat one', gauge(288, 115).R, 109.5);
+  check('foot without ends', gauge(240, 190, { o: { labels: [{ ...own, show: false }] } }).foot, 156);
+  // A target near the beginning: its text stands at the left of the arc, which moves to the right for it.
+  const low = gauge(240, 190, { value: 2000, target: 42, high: 4000 }); check('radius with a target at the left', low.R, 106); check('its right end', low.cx + low.R, 240); assert.equal(low.texts['42'][0], 'end');
+  assert.equal('4,000' in gauge(140, 200, { target: 4000 }).texts, false, 'no text for the target in a narrow gauge');
+  // The value is half as high as the hole of the arc is wide.
+  const html = draw('Gauge', { fields: [{ role: 'Y', label: 'X', format: '#,0' }], rows: [{ p0: 3170 }] }, { area: { width: 240, height: 190 }, o: { labels: [own], calloutValue: [{ fontSize: 9 }] } });
+  assert.match(html, /font-size="42" font-family="&quot;DIN Light&quot;[^>]*>3,170</); assert.match(draw('Gauge', { fields: [{ role: 'Y', label: 'X' }, { role: 'TargetValue', label: 'T' }], rows: [{ p0: 5, p1: 6 }] }), /<line [^>]*stroke="#12239E"/);
+});
+
 test('gauge, pie, donut and treemap have the units of Desktop', () => {
   const words = html => [...html.matchAll(/<(?:text|tspan)[^>]*>([^<]+)</g)].map(m => m[1]);
   const gauge = (value, format) => words(draw('Gauge', { fields: [{ role: 'Y', label: 'X', format }], rows: [{ p0: value, t0: 'text' }] }));
   assert.deepEqual(gauge(4321, '#,0'), ['0', '8,642', '4,321'], 'in full below 10,000');
   assert.deepEqual(gauge(123456, '#,0'), ['0K', '247K', '123K']);
+  const scale = words(draw('Gauge', { fields: ['Y', 'MinValue', 'MaxValue'].map(role => ({ role, label: role, format: '#,0' })), rows: [{ p0: 20000, p1: 4200, p2: 42000 }] })); assert.deepEqual(scale, ['4,200', '42K', '20K'], 'each end has the unit of its own value');
   const fields = format => [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Y', label: 'X', format }], rows = value => ['Jan', 'Feb', 'Mar', 'Apr'].map(month => ({ p0: month, t0: month, p1: value, t1: 'text' }));
   const pie = (value, format, more = {}) => words(draw('Pie', { fields: fields(format), rows: rows(value), ...more }, { v: { type: 'donutChart' }, o: { legend: [{ show: false }], labels: [{ labelStyle: 'Data value' }], centerValue: [{ show: !!more.levels }] }, area: { width: 400, height: 300 } }));
   assert.deepEqual(pie(4321, '#,0'), Array(4).fill('4K'));
@@ -492,13 +517,16 @@ test('cards and buttons stand as in Desktop', () => {
   assert.deepEqual(stand('ButtonSlicer', { maxTiles: 3, columnCount: 5, rowCount: 1, cellPadding: 4 }, 4), [4, 1, ''], 'fewer buttons than places fill the space');
 });
 
+// The panels of small multiples, and the axes below them.
+const panelsOf = html => html.split('data-at="').slice(1).filter(p => !p.startsWith('below')), belowOf = html => html.split('data-at="below').slice(1);
+
 test('the panels of small multiples share their categories', () => {
   const people = ['Ana', 'Ben', 'Cleo'], years = [2019, 2020, 2021, 2022], missing = ['Ana 2020', 'Cleo 2021'], axes = { text: ['string', y => 'Y' + y], number: ['int64', y => y], date: ['dateTime', y => `${y}-01-01T00:00:00.000Z`] };
   // One panel below the other, so that the same year has to stand at the same x in all of them. The rows come as from the server: year after year.
   const chart = (type, axis, more = {}, v) => {
     const [kind, value] = axes[axis], rows = years.flatMap((y, n) => people.map((name, k) => ({ p0: value(y), t0: String(y), ...(axis === 'text' && { o0: y }), p1: name, t1: name, p2: 10 * (n + 1) + k, t2: 'n', is: `${name} ${y}` }))).filter(r => !missing.includes(r.is));
     const html = draw('Cartesian', { fields: [{ role: 'Category', label: 'Year', type: kind }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Y', label: 'Sales' }], rows }, { area: { width: 320, height: 600 }, v: { type, ...v }, o: { smallMultiplesLayout: [{ columnCount: 1 }], ...more } });
-    return { html, rows, panels: html.split('<svg').slice(1) };
+    return { html, rows, panels: panelsOf(html) };
   };
   const near = list => [...new Set(list.map(Math.round))];
   for (const axis of ['text', 'number', 'date']) {
@@ -514,16 +542,16 @@ test('the panels of small multiples share their categories', () => {
   // A report can turn the panels round.
   const order = html => [...html.matchAll(/>(Ana|Ben|Cleo)</g)].map(m => m[1]);
   assert.deepEqual([{}, { turned: true }].map(v => order(chart('columnChart', 'text', {}, v).html)), [people, people.toReversed()]);
-  // Names below the last panel: all of them, also the one it has no value for.
-  assert.deepEqual([...chart('columnChart', 'text').panels[2].matchAll(/>(20\d\d)</g)].map(m => +m[1]), years);
+  // Names below the panels: all of them, also the one that a panel has no value for.
+  assert.deepEqual(belowOf(chart('columnChart', 'text').html).map(svg => [...svg.matchAll(/>(20\d\d)</g)].map(m => +m[1])), [years]);
 });
 
 test('in small multiples a line can be read against the axis of its row, also against a second one', () => {
   const names = ['Ana', 'Ben', 'Cleo'], fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Y', label: 'Sales' }, { role: 'Y2', label: 'Share' }];
   const read = (type, share, columnCount, more) => {
     const rows = [1, 2, 3].flatMap(m => names.map((n, k) => ({ p0: 'M' + m, t0: 'M' + m, o0: m, p1: n, t1: n, p2: 10 * m + k, t2: 's', p3: share(m, k), t3: 's' })));
-    const html = draw('Cartesian', { fields, rows }, { area: { width: 600, height: 500 }, v: { type }, o: { smallMultiplesLayout: [{ columnCount }], ...more } }), parts = html.split(/position:absolute;left:([\d.]+)(?:px)?;top:[\d.]+(?:px)?;width:([\d.]+)px;height:[\d.]+px"><div/);
-    const panels = names.map((_, n) => parts.slice(3 * n + 1, 3 * n + 4)).map(([left, width, svg]) => ({ ends: +left + +width, lines: [...svg.matchAll(/<path d="([^"]*)" fill="none"/g)].map(m => [...m[1].matchAll(/,([\d.]+)/g)].map(y => +y[1])),
+    const html = draw('Cartesian', { fields, rows }, { area: { width: 600, height: 500 }, v: { type }, o: { smallMultiplesLayout: [{ columnCount }], ...more } });
+    const panels = panelsOf(html).filter(svg => names.some(n => svg.includes(`>${n}<`))).map(svg => [.../style="position:absolute;left:([\d.]+)(?:px)?;width:([\d.]+)px/.exec(svg).slice(1), svg]).map(([left, width, svg]) => ({ ends: +left + +width, lines: [...svg.matchAll(/<path d="([^"]*)" fill="none"/g)].map(m => [...m[1].matchAll(/,([\d.]+)/g)].map(y => +y[1])),
       axes: ['end', 'start'].map(side => [...svg.matchAll(/<text x="([-\d.]+)" y="([-\d.]+)" font-size="([\d.]+)"[^>]*text-anchor="(\w+)"[^>]*>([\d.]+)</g)].filter(m => m[4] === side).map(m => ({ x: +left + +m[1], y: m[2] - 0.35 * m[3], value: +m[5] }))) }));
     const rowsOf = Object.values(Object.groupBy(panels, (_, n) => Math.floor(n / columnCount))), second = rowsOf.map(row => row.flatMap(p => p.axes[1]));
     for (const [r, row] of rowsOf.entries()) {
@@ -674,6 +702,57 @@ test('a bar chart keeps half of its last value free at the right, also when the 
   for (const [width, seen] of [[200, 178.9], [250, 223.2], [300, 267.6]]) { const [ends, ...bars] = end(width); assert.ok(ends, 'the axis shows 0 and 500 only'); assert.ok(Math.abs(Math.max(...bars) - seen) < 1.5, `${width} wide: the longest bar ends at ${Math.max(...bars)}, in Desktop at ${seen}`); }
 });
 
+test('both axes of a scatter chart are rounded twice, as in Desktop', () => {
+  const rows = [[350, 0.35], [450, 0.45], [500, 0.5], [550, 0.55], [610, 0.61], [710, 0.71]].map(([x, y], i) => ({ p0: 'S' + i, t0: 'S' + i, p1: x, t1: String(x), p2: y, t2: 's' })), fields = [{ role: 'Category', label: 'Shop', type: 'string' }, { role: 'X', label: 'Amount', format: '0' }, { role: 'Y', label: 'Rate', format: '0%' }], own = { fontFamily: 'Real', fontSize: 9, showAxisTitle: false };
+  const ends = (width, more) => [...draw('Cartesian', { fields, rows }, { area: { width, height: 200 }, v: { type: 'scatterChart' }, o: { categoryAxis: [{ ...own, ...more }], valueAxis: [own], legend: [{ show: false }] } }).matchAll(/>(\d{3})</g)].map(m => +m[1]);
+  assert.deepEqual([ends(200), ends(200, { start: 300 })], [[200, 400, 600, 800], [400, 600, 800]]); // 350 to 710 become 300 to 800, and that is not round for steps of 200
+});
+
+test('small multiples stand in a grid of fixed places, as in Desktop', () => {
+  const fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Y', label: 'Sales' }];
+  const grid = (count, { columnCount, rowCount, height = 440, type = 'columnChart', months = 6, title } = {}) => {
+    const rows = Array.from({ length: months * count }, (_, i) => ({ p0: 'M' + i % months, t0: 'M' + i % months, o0: i % months, p1: 'Place ' + Math.floor(i / months), t1: 'Place ' + Math.floor(i / months), p2: 100 + i, t2: 's' }));
+    const html = draw('Cartesian', { fields, rows }, { area: { width: 490, height }, v: { type }, o: { general: [{ responsive: true }], smallMultiplesLayout: [{ columnCount, rowCount }], categoryAxis: [{ showAxisTitle: title }], legend: [{ show: false }] } });
+    const names = [...html.matchAll(/>(Place \d+)</g)].length, places = [...html.matchAll(/data-at="(\w+)-(\d+)"/g)].map(m => m[1] + '-' + m[2]), below = html.slice(html.indexOf('data-at="below'));
+    return { names, rows: new Set(places.filter(p => !p.startsWith('below')).map(p => p.split('-')[0])).size, below: places.filter(p => p.startsWith('below')).length, months: html.includes('data-at="below') ? [...below.matchAll(/>M\d+<\/text>/g)].length : 0, inside: [...html.slice(0, html.indexOf('data-at="below')).matchAll(/>M0</g)].length, scrolls: /class="scroll" style="[^"]*overflow-x:hidden/.test(html), title: />Month</.test(html), html };
+  };
+  const of = (...given) => { const { names, rows, below, months, inside, scrolls } = grid(...given); return [names, rows, below, months, inside, scrolls]; };
+  // [names of panels, rows with an axis, columns with an axis below, months below, months inside the panels, one scroll bar for all]
+  assert.deepEqual(of(1), [1, 2, 2, 12, 0, false], 'two by two when nobody said anything, also for one value');
+  assert.deepEqual(of(5), [5, 3, 2, 12, 0, true], 'the axis below stays when the panels scroll');
+  assert.deepEqual(of(2, { columnCount: 1, rowCount: 4 }), [2, 4, 1, 6, 0, false]);
+  assert.deepEqual(of(5, { columnCount: 3 }), [5, 2, 3, 18, 0, false]);
+  // What a low visual leaves out: first its title below, then the names of the panels, then the axis below.
+  const low = (height, more) => { const { names, months, title } = grid(2, { height, title: true, ...more }); return [title && 'title', names && 'names', months && 'months'].filter(Boolean).join(' '); };
+  assert.deepEqual([230, 220, 180, 170].map(h => low(h)), ['title names months', 'names months', 'names months', '']);
+  assert.deepEqual([280, 270, 240, 230].map(h => low(h, { columnCount: 1, rowCount: 4 })), ['names months', 'months', 'months', '']);
+  // Panels that are too narrow for their columns scroll together with the axis below them, so only that one has a scroll bar.
+  const { html } = grid(4, { months: 30 }); assert.equal([...html.matchAll(/data-at="\d-\d" class="multiple"/g)].length, 4); assert.doesNotMatch(html, /data-at="below-\d" class="multiple"/);
+});
+
+test('the plots of small multiples stand where those of Desktop stand', () => {
+  const fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Y', label: 'Sales' }], months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
+  const places = (type, [width, height], [rowCount, columnCount], parts, names) => {
+    const rows = parts.flatMap((values, k) => values.map((v, n) => ({ p0: months[n], t0: months[n], o0: n, p1: 'Place ' + k, t1: 'Place ' + k, p2: v, t2: String(v) }))), flat = type === 'barChart', own = { fontFamily: 'Real', fontSize: names === 9 ? 10.5 : 10, showAxisTitle: false };
+    const html = draw('Cartesian', { fields, rows }, { area: { width, height }, v: { type }, o: { general: [{ responsive: true }], smallMultiplesLayout: [{ columnCount, rowCount }], subheader: [{ fontSize: names, fontFamily: 'DIN' }], categoryAxis: [{ ...own, innerPadding: 50, maxMarginFactor: names === 9 ? 50 : 25 }], valueAxis: [own], legend: [{ show: false }] } });
+    const panel = panelsOf(html)[0], head = +/<div style="position:absolute;top:([\d.]+)/.exec(panel.slice(panel.indexOf('</div>')))[1], texts = [...(flat ? belowOf(html)[0] : panel).matchAll(/<text x="([\d.]+)" y="([\d.]+)" font-size="([\d.]+)"[^>]*>(\d+)</g)];
+    return Object.fromEntries(texts.map(([, x, y, size, text]) => [text, Math.round(flat ? +x : head + +y - 0.35 * size)]));
+  };
+  const close = (got, seen, what) => assert.ok(Object.keys(got).join() === Object.keys(seen).join() && Object.keys(seen).every(k => Math.abs(got[k] - seen[k]) <= 3), `${what}: ${JSON.stringify(got)}, in Desktop ${JSON.stringify(seen)}`);
+  const two = [[275, 302, 232, 356, 286, 216], [279, 178, 174, 267, 166, 162]], one = [[555, 482, 408, 623, 451, 378]], three = [[184, 181, 178, 175, 267, 250], [196, 162, 128, 110, 100, 90], [181, 146, 111, 105, 100, 90]];
+  // 9: names of the panels as large as in the newest theme, 12: as in the older ones.
+  close(places('columnChart', [490, 440], [4, 1], two, 9), { 0: 83.4, 200: 59, 400: 35.4 }, 'four low rows');
+  close(places('columnChart', [490, 440], [2, 2], two, 12), { 0: 186.3, 200: 114.6, 400: 42.9 }, 'two by two');
+  close(places('columnChart', [320, 250], [1, 3], three, 9), { 0: 174.4, 200: 83.2 }, 'a low visual');
+  close(places('columnChart', [320, 150], [1, 3], three, 9), { 0: 91.2, 200: 47.8 }, 'a lower one');
+  // Lines whose axis does not begin at zero: no value stands at the foot, so the plot is half a text higher. The values are as round as the height of the whole panel allows, then as that of the plot.
+  close(places('lineChart', [490, 440], [2, 2], one, 9), { 400: 149.3, 600: 75.8 }, 'lines, the newest theme');
+  close(places('lineChart', [490, 440], [2, 2], one, 12), { 400: 169, 500: 118.4, 600: 67.8 }, 'lines, an older theme');
+  close(places('lineChart', [490, 440], [4, 1], two, 9), { 200: 75.2, 400: 36.4 }, 'lines in low rows');
+  // Bars end earlier: half of a value stands at the right of every panel.
+  close(places('barChart', [490, 440], [1, 4], two, 9), { 0: 50.3, 200: 91.3, 400: 132.2 }, 'bars');
+});
+
 test('small multiples fill their visual, and when it is too low the scroll bar covers nothing', () => {
   const fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Y', label: 'Sales' }, { role: 'Y2', label: 'Share' }], rows = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'].flatMap((m, n) => ['Ana', 'Ben', 'Cleo'].map((name, k) => ({ p0: m, t0: m, o0: n, p1: name, t1: name, p2: 100 * n + k, t2: 's', p3: n / 10, t3: 's' })));
   const wrong = [], heights = {}; // heights: of the charts, by the way their names stand
@@ -692,7 +771,7 @@ test('small multiples fill their visual, and when it is too low the scroll bar c
 test('a stack in small multiples has no total where it has no value, and a combo chart has its own line in every panel', () => {
   const names = ['Ana', 'Ben'], fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Rows', label: 'Name', type: 'string' }, { role: 'Series', label: 'Kind', type: 'string' }, { role: 'Y', label: 'Sales' }, { role: 'Y2', label: 'Goal' }], row = (m, n, k, v) => ({ p0: 'M' + m, t0: 'M' + m, o0: m, p1: n, t1: n, ...(k && { p2: k, t2: k }), p3: v, t3: String(v), p4: v * 2, t4: String(v * 2) });
   const rows = [1, 2, 3].flatMap(m => names.flatMap((n, k) => m === 2 && !k ? [] : ['New', 'Old'].map(kind => row(m, n, kind, 10 + 10 * k)))), levels = [{ open: [0, 1], rows: [1, 2, 3].flatMap(m => names.flatMap((n, k) => m === 2 && !k ? [] : [row(m, n, null, 20 + 20 * k)])) }];
-  const of = (type, more, used = fields) => draw('Cartesian', { fields: used, rows, levels }, { area: { width: 320, height: 400 }, v: { type }, o: { smallMultiplesLayout: [{ columnCount: 1 }], ...more } }).split('<svg').slice(1);
+  const of = (type, more, used = fields) => panelsOf(draw('Cartesian', { fields: used, rows, levels }, { area: { width: 320, height: 400 }, v: { type }, o: { smallMultiplesLayout: [{ columnCount: 1 }], ...more } }));
   assert.deepEqual(of('columnChart', { totals: [{ show: true }], valueAxis: [{ show: false }] }, fields.slice(0, 4)).map(svg => [...svg.matchAll(/>(\d+)</g)].map(m => +m[1])), [[20, 20], [40, 40, 40]]);
   const lines = of('lineStackedColumnComboChart', { valueAxis: [{ secShow: false }] }).map(svg => near(svg)), [[, high], [, higher]] = lines;
   function near(svg) { const [, d] = /<path d="([^"]*)" fill="none"/.exec(svg); return [d.split('M').length - 1, ...new Set([...d.matchAll(/,([\d.]+)/g)].map(m => Math.round(m[1])))]; }

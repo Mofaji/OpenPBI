@@ -386,6 +386,7 @@ section.warn { margin: 14px 0 18px; } section.warn p { margin: 0; } .warn captio
   background-image: linear-gradient(45deg, transparent 50%, var(--icon) 50%, var(--icon) calc(50% + 1.5px), transparent 0), linear-gradient(-45deg, transparent 50%, var(--icon) 50%, var(--icon) calc(50% + 1.5px), transparent 0);
   background-size: 8px 8px; background-position: right 15px center, right 8px center; background-repeat: no-repeat; }
 .visual .scroll { overflow: auto; scrollbar-width: thin; } /* the charts keep 13 pixels for it */
+.visual .multiple .scroll { scrollbar-width: none; } /* it scrolls with the axis below it, or with the last chart of its row */
 .visual table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; margin-left: 1px; }
 /* The header and the total of a table stay in view as a whole. --paper: the colour of the visual when it has one of its own, so that nothing shines through while the rows move. */
 .visual thead, .visual tfoot { position: sticky; z-index: 1; background: var(--paper); }

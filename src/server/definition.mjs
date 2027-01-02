@@ -307,7 +307,7 @@ function lettersOf(type, text) {
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [v]]));
 }
 
-// The looks that Desktop has in its own code and in no theme file, all of them measured: the styles of tables, and the tiles of a slicer in the themes before Fluent2. Every theme wins over them.
+// The looks that Desktop has in its own code and in no theme file, all of them measured: the styles of tables, the rest of the arc of a gauge, and the tiles of a slicer in the themes before Fluent2. Every theme wins over them.
 function builtIn({ foreground: ink, background: paper, foregroundNeutralSecondary: soft, foregroundNeutralLight, backgroundLight, backgroundNeutral }, [first], text, classic) {
   const over = transparency => blend(ink, transparency, paper), light = { fontColor: ink, backColor: paper }, dark = { fontColor: paper, backColor: ink }, quiet = { fontColor: soft, backColor: paper }, turns = { fontColorPrimary: paper, fontColorSecondary: ink };
   const one = { backColorPrimary: paper, backColorSecondary: paper }, flashy = { backColorPrimary: blend(first, 60, paper), backColorSecondary: blend(first, 20, paper) };
@@ -327,7 +327,7 @@ function builtIn({ foreground: ink, background: paper, foregroundNeutralSecondar
   });
   // The tiles of a slicer. They name a state, so they win over settings of the report that name none.
   const tiles = { value: [{ $id: 'default', fontSize: text.title.fontSize, fontColor: ink }], fillCustom: [{ $id: 'default', fillColor: paper }], outline: [{ $id: 'default', lineColor: '#B3B0AD', weight: 1 }], image: [{ $id: 'default', show: false }] };
-  return { tableEx: tables(true), pivotTable: tables(false), ...(classic && { advancedSlicerVisual: { '*': tiles } }) };
+  return { tableEx: tables(true), pivotTable: tables(false), gauge: { '*': { dataPoint: [{ backgroundFill: backgroundLight }] } }, ...(classic && { advancedSlicerVisual: { '*': tiles } }) };
 }
 function loadTheme(root, report) {
   const { baseTheme, customTheme } = report.themeCollection ?? {};

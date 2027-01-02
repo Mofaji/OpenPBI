@@ -111,6 +111,7 @@ test('every text of a visual takes its size, letters and colour from its class, 
   assert.deepEqual(see('treemap', 'categoryLabels', [...words, 'color']), [12, 'Arial', undefined]);
   for (const name of ['labels', 'target']) assert.deepEqual(see('gauge', name, [...words, 'color']), [9, 'Impact', '#AA00AA']);
   assert.deepEqual(see('gauge', 'calloutValue', [...words, 'color']), [undefined, undefined, '#AA00AA']); // it is as large as its arc allows
+  assert.deepEqual([see('gauge', 'dataPoint', ['backgroundFill']), see('gauge', 'dataPoint', ['backgroundFill'], { own: { backgroundLight: '#123456' } })], [['#F3F2F1'], ['#123456']]); // the rest of its arc
   assert.deepEqual(see('card', 'labels', [...words, 'color']), [30, 'Georgia', '#880000']);
   assert.deepEqual(see('card', 'categoryLabels', [...words, 'color']), [9, 'Impact', '#AA00AA']);
   assert.deepEqual(see('kpi', 'indicator', words), [30, 'Georgia']);

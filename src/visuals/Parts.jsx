@@ -7,7 +7,7 @@ import { arc as arcShape, area as areaShape, pie as pieShape } from 'd3-shape';
 import { placeLabel } from './axis.js';
 import { Text } from './Cartesian.jsx';
 import { Legend, legendRoom } from './Legend.jsx';
-import { alpha, contrast, display, font, hues, INK, lineHeight, pick, pt, shorten, SOFT, textWidth } from './style.js';
+import { alpha, contrast, display, font, hues, INK, lineHeight, pick, pt, shorten, SOFT, textHeight, textWidth } from './style.js';
 
 const role = (data, name) => data.fields.flatMap((f, i) => f.role === name && !f.closed ? [i] : []);
 const colorOf = (raw, data, theme, r, col, k) => { const s = pick(raw.dataPoint, undefined, { col, row: r, data }); return s.fill ?? theme.dataColors[k % theme.dataColors.length]; };
@@ -127,19 +127,34 @@ export function Treemap({ o, raw, data, theme, area, ui }) {
       {details !== undefined && l.show !== false && root.children?.map((n, k) => n.y1 - n.y0 > ls * 3 && <Text key={k} x={n.x0 + 4.6} y={n.y0 + ls} size={ls} family={family} color={white} text={shorten(n.data.name, n.x1 - n.x0 - 9, ls, family)} />)}</svg></Legend>);
 }
 
+// How large the arc of a gauge is, and where it stands. The ends of its scale are written beside its foot, or below it when that leaves room for a larger arc. All numbers are measured in Desktop.
+// ends: how wide the two texts are, line: how high. mark: the text of the target, { angle, wide, up }, up: how far it reaches over its line.
+function arcIn({ width, height }, ends, line, mark) {
+  const box = (r, under) => { // from the middle of the foot
+    const beside = ends && !under, far = mark && (r + 5) * Math.sin(mark.angle), rise = mark && Math.max((r + 5) * Math.cos(mark.angle), beside ? line : 0), side = k => r + (beside ? ends[k] + 10 : 0);
+    return { r, under, far, rise, left: Math.max(side(0), mark?.angle <= 0 ? mark.wide + 5 - far : 0), right: Math.max(side(1), mark?.angle > 0 ? mark.wide + 5 + far : 0), top: Math.max(r, mark ? rise + mark.up + (beside ? 8.5 : 6) : 0), bottom: beside ? 5 : ends ? line + 10.6 : 0 };
+  };
+  const [one, two] = [false, true].map(under => { let [a, b] = [0, width]; for (let i = 0; i < 30; i++) { const r = (a + b) / 2, { left, right, top, bottom } = box(r, under); if (left + right <= width && top + bottom <= height) a = r; else b = r; } return box(a, under); });
+  const best = two.r > one.r + 0.01 ? two : one;
+  return { ...best, cx: (width - best.left - best.right) / 2 + best.left, foot: (height - best.top - best.bottom) / 2 + best.top };
+}
+
 export function Gauge({ o, raw, data, theme, area }) {
   const r0 = data.rows[0] ?? {}, get = name => { const i = role(data, name)[0]; return i === undefined ? undefined : r0['p' + i]; }, at = role(data, 'Y')[0], format = data.fields[at]?.format;
   const axis = pick(o.axis), value = get('Y') ?? 0, low = get('MinValue') ?? axis.min ?? 0, target = get('TargetValue') ?? axis.target, high = get('MaxValue') ?? axis.max ?? (/%/.test(format ?? '') ? 1 : value > 0 ? value * 2 : 1);
-  const l = pick(o.labels), t = pick(o.target), c = pick(o.calloutValue), p = pick(raw.dataPoint, undefined, { row: r0, data }), ls = pt(l.fontSize ?? 9), ends = [low, high].map(n => display(n, { format, units: l.labelDisplayUnits ?? 0, precision: l.labelPrecision, reference: high, single: true }));
-  // The ends of the scale stand beside the arc, the target above it.
-  const side = 8 + Math.max(l.show !== false ? Math.max(...ends.map(e => textWidth(e, ls, font(l.fontFamily)))) : 0, target !== undefined && t.show !== false ? 34 : 0), cx = area.width / 2, cy = area.height - 5, r = Math.max(10, Math.min(cx - side, cy - (target !== undefined ? 13.5 : 4))), inner = r * 0.7;
-  const angle = n => -Math.PI / 2 + Math.PI * Math.max(0, Math.min(1, (n - low) / ((high - low) || 1))), arc = (a, b) => arcShape()({ innerRadius: inner, outerRadius: r, startAngle: a, endAngle: b });
-  const say = (n, more) => display(n, { format, single: true, ...more }), cs = Math.min(pt(c.fontSize ?? 27), inner * 0.5), ta = target !== undefined && angle(target), dir = q => [cx + Math.sin(ta) * q, cy - Math.cos(ta) * q];
+  const l = pick(o.labels), t = pick(o.target), c = pick(o.calloutValue), p = pick(raw.dataPoint, undefined, { row: r0, data }), ls = pt(l.fontSize ?? 9), ends = [low, high].map(n => display(n, { format, units: l.labelDisplayUnits ?? 0, precision: l.labelPrecision, reference: n || high, single: true }));
+  const angle = n => -Math.PI / 2 + Math.PI * Math.max(0, Math.min(1, (n - low) / ((high - low) || 1))), say = (n, more) => display(n, { format, single: true, ...more });
+  const aimed = target !== undefined && target !== null, ta = aimed && angle(target), ts = pt(t.fontSize ?? 9), goal = aimed && t.show !== false && area.width >= 150 && say(target, { units: t.labelDisplayUnits ?? 0, precision: t.labelPrecision }), up = (size, family) => 0.81 * textHeight(size, font(family)); // up: of the letters above their line
+  const { r, under, cx, foot: cy, far, rise } = arcIn(area, l.show !== false && ends.map(e => textWidth(e, ls, font(l.fontFamily))), textHeight(ls, font(l.fontFamily)), goal && { angle: ta, wide: textWidth(goal, ts, font(t.fontFamily)), up: up(ts, t.fontFamily) });
+  const inner = r * 0.7, arc = (a, b) => arcShape()({ innerRadius: inner, outerRadius: r, startAngle: a, endAngle: b }), dir = q => [cx + Math.sin(ta) * q, cy - Math.cos(ta) * q];
+  // The value has the size that suits the hole of the arc, whatever size the report asks for, as in Desktop.
+  const told = say(value, { units: c.labelDisplayUnits ?? 0, precision: c.labelPrecision }), face = font(c.fontFamily ?? 'DIN Light'), cs = Math.min(inner * 0.5, inner * 1.3 / (textWidth(told, 100, face) / 100));
   return (
     <svg width={area.width} height={area.height} aria-hidden data-i={0}><g transform={`translate(${cx},${cy})`}><path d={arc(-Math.PI / 2, Math.PI / 2)} fill={p.backgroundFill ?? '#C8C6C4'} /><path d={arc(-Math.PI / 2, angle(value))} fill={p.fill ?? theme.dataColors[0]} /></g>
-      {target !== undefined && target !== null && <><line x1={dir(inner)[0]} y1={dir(inner)[1]} x2={dir(r)[0]} y2={dir(r)[1]} stroke={p.target ?? INK} strokeWidth="2" />{t.show !== false && <Text x={dir(r + 10)[0]} y={dir(r + 10)[1]} anchor={Math.abs(ta) < 0.15 ? 'middle' : ta < 0 ? 'end' : 'start'} {...words(t)} text={say(target, { units: t.labelDisplayUnits ?? 0, precision: t.labelPrecision })} />}</>}
-      {l.show !== false && ends.map((e, k) => <Text key={k} x={cx + (k ? 1 : -1) * (r + 5)} y={cy - ls * 0.4} anchor={k ? 'start' : 'end'} {...words(l)} text={e} />)}
-      {c.show !== false && <Text x={cx} y={cy - cs * 0.64} anchor="middle" size={cs} family={font(c.fontFamily)} color={c.color ?? INK} text={say(value, { units: c.labelDisplayUnits ?? 0, precision: c.labelPrecision })} />}
+      {aimed && <line x1={dir(inner)[0]} y1={dir(inner)[1]} x2={dir(r)[0]} y2={dir(r)[1]} stroke={p.target ?? theme.dataColors[1] ?? INK} strokeWidth="2" />}
+      {goal && <Text x={cx + far} y={cy - rise - ts * 0.35} anchor={ta > 0 ? 'start' : 'end'} {...words(t)} text={goal} />}
+      {l.show !== false && ends.map((e, k) => <Text key={k} x={cx + (k ? 1 : -1) * (under ? r : r + 5)} y={cy + (under ? 4 + up(ls, l.fontFamily) : 0) - ls * 0.35} anchor={k === +under ? 'end' : 'start'} {...words(l)} text={e} />)}
+      {c.show !== false && <Text x={cx} y={cy - inner * 0.1 - cs * 0.35} anchor="middle" size={cs} family={face} color={c.color ?? SOFT} text={told} />}
     </svg>);
 }
 

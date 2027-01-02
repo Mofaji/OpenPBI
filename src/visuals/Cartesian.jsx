@@ -61,42 +61,52 @@ function Play({ play, ...props }) {
     </div>);
 }
 
-// Small multiples: one chart per value, in a grid. The charts share their axes: one stands beside the first chart of every row, the other below the last row. A second value axis stands at the end of every row.
+// Small multiples: one chart per value, in a grid of fixed places: two by two when neither the report nor its theme says more. The charts share their axes: one stands beside every row, the other below every column, also when there is no chart.
+// With more charts than places the grid scrolls and the axis below stays. A second value axis stands at the end of every row. The numbers are measured in Desktop.
 function Multiples({ split, ...props }) {
-  const { v, data, area, o, theme } = props;
+  const { v, data, area, o, theme } = props, flat = /bar/i.test(v.type) && !/column/i.test(v.type);
   const grid = useMemo(() => {
     const fields = data.fields.map((f, i) => i === split ? { ...f, role: 'Tooltips' } : f), order = rows => rows[0]['o' + split] ?? rows[0]['p' + split];
     const parts = [...Map.groupBy(data.rows.map((r, at) => ({ ...r, at })), r => r['p' + split]).values()].sort((a, b) => compare(order(a), order(b)) * (v.turned ? -1 : 1)).map(rows => ({ ...data, rows, fields, levels: data.levels?.map(l => ({ ...l, rows: l.rows.filter(r => r['p' + split] === rows[0]['p' + split]) })) }));
     if (!parts.length) return null;
     const { legend, categories } = build({ ...props, data: { ...data, fields } }), layout = pick(o.smallMultiplesLayout), sub = pick(o.subheader), size = pt(sub.fontSize ?? 10.5);
-    const columns = Math.max(1, Math.min(parts.length, layout.columnCount ?? Math.ceil(Math.sqrt(parts.length)))), rows = Math.ceil(parts.length / columns), shown = Math.max(1, Math.min(rows, layout.rowCount ?? rows)), head = sub.show === false ? 8 : size * lineHeight + 11;
-    const inner = { width: legend.width / columns, height: Math.max(50, legend.height / shown - head) }, bare = { ...props, o: { ...o, legend: [{ show: false }] }, area: inner };
+    const columns = Math.max(1, layout.columnCount ?? 2), shown = Math.max(1, layout.rowCount ?? 2), rows = Math.max(shown, Math.ceil(parts.length / columns)), responsive = !!o.general?.some(g => g.responsive);
+    const inner = { width: legend.width / columns, height: legend.height / shown }, bare = { ...props, o: { ...o, legend: [{ show: false }] }, area: inner }, leaves = { low: responsive && area.height < 120 + 30 * shown, plain: responsive && area.height < 170 + 30 * shown, full: legend.height }; // what a low visual leaves out below
     // All charts together tell where the axes end, and whether the lines of a combo chart get an axis of their own (far).
     const own = far => parts.map(part => build({ ...bare, data: part, far })), alone = own(), [bars, lines] = [0, 1].map(k => alone.flatMap(c => c.spans[k])), far = bars.length && lines.length ? pick(o.valueAxis).secShow ?? apart(bars, lines) : undefined;
-    const charts = far === undefined ? alone : own(far), range = list => [Math.min(...list), Math.max(...list)], second = charts.flatMap(c => c.second), cell = { values: range(charts.flatMap(c => c.extent)), categories, ...(second.length && { second: range(second) }) };
-    // The names below need to know how wide a chart is, and that depends on the room that the value axes take. 0.85: the air beside every chart. 13: a scroll bar.
-    const measure = width => build({ ...bare, area: { ...inner, width }, data: parts[0], far, cell }), { left, right } = measure(inner.width).plot, wideWith = bar => (legend.width - left - right - bar) / columns;
-    const { plot, side } = measure(wideWith(0) * 0.85 + left + right), bottom = plot.bottom + (side ? 13 : 0), high = Math.max(50 + head, (legend.height - bottom) / shown), wide = wideWith(high * rows + bottom > legend.height + 1 ? 13 : 0);
-    return { parts, legend, layout, sub, size, columns, rows, head, far, cell: { ...cell, right, end: left + wide * columns }, left, bottom, bare: bare.o, wide, high };
+    const charts = far === undefined ? alone : own(far), range = list => [Math.min(...list), Math.max(...list)], second = charts.flatMap(c => c.second), cell = { ...leaves, values: range(charts.flatMap(c => c.extent)), categories, ...(second.length && { second: range(second) }) };
+    // The names below need to know how wide a chart is, and that depends on the room that the value axes take. 13: a scroll bar. pad: the air beside every chart.
+    const measure = width => build({ ...bare, area: { ...inner, width }, data: parts[0], far, cell }), { left, right } = measure(inner.width).plot, wide = (legend.width - left - right - (rows > shown ? 13 : 0)) / columns, pad = Math.min(flat ? 17 : 13, wide * 0.1);
+    const { plot, side } = measure(wide - 2 * pad + left + right), bottom = plot.bottom + (side ? 13 : 0), high = Math.max(20, (legend.height - bottom) / shown);
+    // head: from the top of a panel to its chart; air: under its plot, with half of the text that stands at the foot. Both grow with the panel and with the visual, up to an end.
+    const named = sub.show !== false && !cell.low && (!responsive || high >= 62), head = named ? textHeight(size, font(sub.fontFamily)) + Math.max(4, Math.min(flat ? 23.5 : 26.5, 14.5 + 0.075 * high, legend.height / 6 - 15.5)) : 9;
+    const air = cell.low ? 10 : Math.max(2, Math.min(flat ? 10.5 : 22.3, 10 + 0.085 * high, 0.12 * legend.height - 7.7));
+    return { parts, legend, layout, sub, size, columns, shown, rows, named, head, far, cell: { ...cell, right, end: left + wide * columns, wide, high, pad, air }, left, bottom, bare: bare.o, wide, high };
   }, [data, area.width, area.height, v]);
   if (!grid) return null;
-  const { parts, legend, layout, sub, size, columns, rows, head, far, cell, left, bottom, wide, high } = grid;
+  const { parts, legend, layout, sub, size, columns, shown, rows, named, head, far, cell, left, bottom, wide, high } = grid;
+  // One chart, or only its axis (empty). last: with the axis below. The charts of a column scroll sideways together, and those of a row up and down; only the last of them shows a scroll bar.
+  const chart = (part, n, { last, empty }) => { const first = n % columns === 0; return <Plot {...props} o={grid.bare} data={part} name={v.id + (last ? 'below' : '') + n} area={{ width: wide + (first ? left : 0), height: high - head + (last ? bottom : 0) }} far={far} cell={{ ...cell, left: first ? left : 0, bottom: last ? bottom : 0, first, last, empty }} />; };
+  const place = n => { const first = n % columns === 0; return { position: 'absolute', left: first ? 0 : left + wide * (n % columns), width: wide + (first ? left : 0) }; };
+  const together = e => { const from = e.target, [row, column] = from.closest('[data-at]')?.dataset.at.split('-') ?? []; if (row) for (const s of e.currentTarget.querySelectorAll('[data-at] .scroll')) { const [r, c] = s.closest('[data-at]').dataset.at.split('-'); if (s === from) continue; if (c === column) s.scrollLeft = from.scrollLeft; if (r === row) s.scrollTop = from.scrollTop; } };
   const lines = layout.gridLineShow === false ? '' : layout.gridLineType ?? 'inner', stroke = `${layout.gridLineWidth ?? 1}px solid ${alpha(layout.gridLineColor ?? '#D1D1D1', layout.gridLineTransparency)}`;
   return (
     <Legend {...legend} o={o} area={area} theme={theme}>
-      <div className="scroll" style={{ position: 'relative', width: legend.width, height: legend.height, overflowX: 'hidden' }}>
+      <div style={{ position: 'relative', width: legend.width, height: legend.height }} onScrollCapture={together}><div className={rows > shown ? 'scroll' : undefined} style={{ position: 'relative', width: legend.width, height: high * shown, overflowX: 'hidden' }}>
         {/inner$|inner(H|V)|all/.test(lines) && <>
           {!/Horizontal/.test(lines) && Array.from({ length: columns - 1 }, (_, i) => <div key={'v' + i} style={{ position: 'absolute', left: left + wide * (i + 1), top: 0, height: high * rows, borderLeft: stroke }} />)}
           {!/Vertical/.test(lines) && Array.from({ length: rows - 1 }, (_, i) => <div key={'h' + i} style={{ position: 'absolute', top: high * (i + 1), left, width: wide * columns, borderTop: stroke }} />)}
         </>}
-        {parts.map((part, n) => {
-          const first = n % columns === 0, last = n + columns >= parts.length, width = wide + (first ? left : 0), x = first ? 0 : left + wide * (n % columns), y = high * Math.floor(n / columns);
-          return (
-            <div key={n} style={{ position: 'absolute', left: x, top: y, width, height: high + (last ? bottom : 0) }}>
-              <div style={{ position: 'absolute', top: 5, left: (first ? left : 0) + wide * 0.1, right: 2, height: head - 5, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', fontSize: size, lineHeight: `${size * lineHeight}px`, fontFamily: font(sub.fontFamily), fontWeight: sub.bold ? 700 : undefined, fontStyle: sub.italic ? 'italic' : undefined, color: sub.fontColor, textAlign: sub.alignment }}>{sub.show !== false && (part.rows[0]['t' + split] || '(Blank)')}</div>
-              <div style={{ position: 'absolute', top: head, left: 0 }}><Plot {...props} o={grid.bare} data={part} name={v.id + n} area={{ width, height: high - head + (last ? bottom : 0) }} far={far} cell={{ ...cell, left: first ? left : 0, bottom: last ? bottom : 0, first, last, pad: wide * 0.1 }} /></div>
+        {Array.from({ length: rows * columns }, (_, n) => {
+          const part = parts[n], first = n % columns === 0, row = Math.floor(n / columns);
+          return (part || first) && (
+            <div key={n} data-at={`${row}-${n % columns}`} className={flat && (n === parts.length - 1 || n % columns === columns - 1) ? undefined : 'multiple'} style={{ ...place(n), top: high * row, height: high }}>
+              <div style={{ position: 'absolute', top: 5, left: (first ? left : 0) + Math.min(16, wide * 0.1), right: 2, height: head - 5, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', fontSize: size, lineHeight: `${size * lineHeight}px`, fontFamily: font(sub.fontFamily), fontWeight: sub.bold ? 700 : undefined, fontStyle: sub.italic ? 'italic' : undefined, color: sub.fontColor, textAlign: sub.alignment }}>{named && part && (part.rows[0]['t' + split] || '(Blank)')}</div>
+              <div style={{ position: 'absolute', top: head, left: 0 }}>{chart(part ?? parts[0], n, { last: false, empty: !part })}</div>
             </div>);
         })}
+        </div>{/* The axis below: a chart without its marks, of which only the foot is in view. */}
+        {bottom > 1 && Array.from({ length: columns }, (_, n) => <div key={n} data-at={`below-${n}`} style={{ ...place(n), top: high * shown, height: bottom, overflow: 'hidden' }}><div style={{ position: 'absolute', bottom: 0, left: 0 }}>{chart(parts[0], n, { last: true, empty: true })}</div></div>)}
       </div>
     </Legend>);
 }
@@ -322,12 +332,13 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
     const at = all.map(xOf), known = at.filter(n => typeof n === 'number'), unit = (Math.max(...known) - Math.min(...known)) / Math.max(1, area.width - 50), areaOf = areaIn(area.width - 50, area.height - 30);
     return all.flatMap((r, i) => { const wide = Math.sqrt(Math.max(0, areaOf(r['p' + sizeField] ?? 0)) / Math.PI) * grow(pick(o.bubbles).bubbleSize) * unit; return typeof at[i] === 'number' ? [at[i] - wide, at[i] + wide] : []; });
   };
-  const across = spots ? [-0.8, spots.length - 0.2] : scatter ? domain(theme.classic && sizes.length && !xLog && fields[xIndex]?.type !== 'dateTime' ? bubbled() : all.map(xOf), cat.start, cat.end, { log: xLog, air: pick(o.bubbles).preventOverflow === true ? 0.05 : 0, steps: fields[xIndex]?.type === 'dateTime' ? 0 : sideward(area.width - 50 - (val.showAxisTitle && val.show !== false ? 20 : 0)) })
+  const rounded = (list, more) => domain(list, cat.start, cat.end, { log: xLog, steps: fields[xIndex]?.type === 'dateTime' ? 0 : sideward(area.width - 50 - (val.showAxisTitle && val.show !== false ? 20 : 0)), ...more });
+  const across = spots ? [-0.8, spots.length - 0.2] : scatter ? rounded(rounded(theme.classic && sizes.length && !xLog && fields[xIndex]?.type !== 'dateTime' ? bubbled() : all.map(xOf), { air: pick(o.bubbles).preventOverflow === true ? 0.05 : 0 })) // twice, as the value axis
     : scalar ? scalarDomain([...groups.map(g => position(g[0].r)), ...ahead.flatMap(a => a.list.map(p => p.x))], cat, isDate || hasLines && !combo, sideward(flat ? area.height : area.width)) : null;
   if ((scalar || scatter) && view.category) { const [a, b] = across, at = s => xLog ? a * (b / a) ** s : a + (b - a) * s; [across[0], across[1]] = view.category.map(at); }
 
   // Desktop leaves texts out of a low or a narrow chart, unless the report turns that off: first the titles of the axes, then their texts, then the legend. below: what stands below the chart, not beside it.
-  const responsive = !!o.general?.some(g => g.responsive), hides = (below, low, narrow) => responsive && !cell && (below ? area.height < low : area.width < narrow);
+  const responsive = !!o.general?.some(g => g.responsive), hides = (below, low, narrow) => cell ? below && (low > 100 ? cell.plain : cell.low) : responsive && (below ? area.height < low : area.width < narrow);
 
   // Legend.
   const named = legendField !== undefined || series.length > 1;
@@ -354,7 +365,6 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   const rows = scatter ? [] : waterfall ? steps : groups, names = waterfall ? steps.map(s => s.name) : groups.map(g => nameOf(g[0].r));
   const inner = (cat.innerPadding ?? (ribbon ? 65 : 20)) / 100, least = Math.max(20, cat.preferredCategoryWidth ?? 20);
   const plot = { left: 0, right: 0, top: cell ? 1 : flat ? 8 : 9, bottom: flat ? 0 : 1 }; // 9 and 1: measured in Desktop screenshots, within 2 pixels
-  const below = cell && (flat ? 5 : 16); // the air under the plot of a small multiple
   const showCat = !hides(!flat, 100, 100) && cat.show !== false && (scatter || categories.length > 0), showVal = !hides(flat, 100, 100) && val.show !== false && (scatter ? yIndex !== undefined : true);
   const count = Math.max(1, rows.length), { outer, slots } = hasBars ? airOf(count, { scalar, set: cat.outerPadding, drawn: showCat || showVal }) : { outer: (cat.outerPadding ?? 40) / 100, slots: count };
   let points = hasLines && !combo;
@@ -388,7 +398,8 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
     if (val.end === undefined) valueAxis[1] = b;
   };
   const [lowest, highest] = extent;
-  const climb = () => upward(height - plot.bottom - (cell ? plot.top : 8)); // how many steps the values have: as many as if the plot began at its highest place
+  let rise = cell && (cell.high ?? height);
+  const climb = () => upward(rise ?? height - plot.bottom - 8); // how many steps the values have: as many as if the plot began at its highest place. In a small multiple first as many as the whole panel has room for, then as its plot (rise)
   const second = () => { const ticks = ticksIn(secondAxis, climb()); return { ticks, say: axisText(ticks, { format: fields[secondLines[0].m]?.format, units: sec.secLabelDisplayUnits ?? 0, precision: sec.secLabelPrecision }) }; };
   const showSec = secondary && (combo || sec.show !== false) && !hides(false, 0, 100), secSize = pt(sec.secFontSize ?? val.fontSize ?? 9), secTitle = sec.secShowAxisTitle === true && !hides(false, 0, 210) && (sec.secTitleText ?? labelOf([...new Set(secondLines.map(s => s.m))])), secTitleSize = pt(sec.secTitleFontSize ?? 9);
   const airy = scatter && pick(o.bubbles).preventOverflow === true; // the axes grow until no bubble is cut off
@@ -396,7 +407,7 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   const yScale = (log ? scaleLog() : scaleLinear()).domain(valueAxis);
   const named_ = s => pick(raw.seriesLabels, undefined, { col: s.m, row: s.sample, data });
   let turned = false, wrapped = null;
-  const catHigh = textHeight(catSize, catFont), most = area.height * (cat.maxMarginFactor ?? 25) / 100; // most: how much of the height the names below may take
+  const catHigh = textHeight(catSize, catFont), most = (cell?.full ?? area.height) * (cat.maxMarginFactor ?? 25) / 100; // most: how much of the height the names below may take
   // The last value of an axis along the bottom needs room for half of its text, as far as that reaches over the end.
   const overhang = (ticks, say, size, family, [a, b], length) => { const t = ticks.at(-1); return t === undefined ? 0 : Math.max(0, textWidth(say(t), size, family) / 2 - (b - t) / (b - a || 1) * length); };
   if (flat) {
@@ -404,7 +415,7 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
     // Measured: Desktop makes room for this text as if it were bold.
     if (showCat) plot.left = Math.min(limit + 20.5, Math.ceil(Math.max(0, ...names.map(n => textWidth(n, catSize, catFont, true)))) + 10) + catTitleRoom;
     if (showVal) plot.bottom = textHeight(valSize, valFont) + 9 + valTitleRoom;
-    if (cell?.last !== undefined) { plot.left = cell.left + cell.pad; plot.right = cell.pad / 2; plot.bottom = cell.bottom + below; }
+    if (cell?.last !== undefined) { plot.left = cell.left + cell.pad; plot.right = cell.pad + 6.5; plot.bottom = cell.last ? cell.bottom : cell.air; } // 6.5: for half of the last value
     if (sliders.category) plot.left += 15.5;
     const space = height - plot.top - plot.bottom;
     if (!scalar && count > fits(space)) { // more bars than fit: scroll, as Desktop does, with whole bars in view
@@ -440,14 +451,18 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
       if (showSec) { const { ticks, say } = second(); plot.right = Math.max(...ticks.map(t => textWidth(say(t), secSize, valFont)), 0) + 11 + (secTitle ? secTitleSize * lineHeight + 4 : 0); }
       const label = pick(o.seriesLabels);
       if (!scatter && !cell) plot.right += Math.min(width * 0.3, Math.max(0, ...lineSeries.filter(s => named_(s).show === true).map(s => textWidth(s.name, pt(label.textSize ?? label.fontSize ?? 9), font(label.fontFamily)) + (label.enableBackground ? 21.5 : 20))));
-      if (cell?.last !== undefined) { plot.left = cell.left + cell.pad; plot.right = cell.pad / 2; }
+      if (cell?.last !== undefined) {
+        plot.left = cell.left + cell.pad; plot.right = cell.pad;
+        plot.bottom = cell.last ? cell.bottom : cell.air - (showVal && ticksOf(yScale, climb(), log)[0] === valueAxis[0] ? 0 : 9.5);
+        rise = full - plot.top - plot.bottom;
+      }
       if (sliders.value) plot.left += 15.5;
       if (pad && showCat && !cell) { const { ticks, say } = across_(width - plot.left - plot.right - 2 * pad); if (ticks.length) { const [a, b] = across, half = t => textWidth(say(t), catSize, catFont) / 2; plot.right = Math.max(plot.right, half(ticks.at(-1)) - pad + 1.5); plot.left = Math.max(plot.left, half(ticks[0]) - pad + 5.5 - (ticks[0] - a) / (b - a || 1) * (width - plot.left - plot.right - 2 * pad)); } }
-      if (scatter || scalar) { if (cell?.last !== undefined) plot.bottom = cell.bottom + below; continue; }
+      if (scatter || scalar) continue;
       const view_ = width - plot.left - plot.right;
       if (count > fits(view_)) { scrolls = true; points = false; }
-      height = full - (scrolls ? 13 : 0); // the scroll bar
-      if (cell?.last !== undefined) { plot.bottom = Math.max(1, cell.bottom + below - (scrolls ? 13 : 0)); if (scrolls) { turned = true; angle = 90; } }
+      const bar = scrolls && cell?.last !== false ? 13 : 0; height = full - bar; // the scroll bar. Of small multiples only the axis below has one
+      if (cell?.last !== undefined && scrolls) { plot.bottom = Math.max(1, plot.bottom - bar); turned = true; angle = 90; }
       if (!showCat) continue;
       // Names that do not fit next to each other slant, or go over several lines when most of them show as many letters that way. The numbers here are measured in Desktop, the rule is the one of Microsoft's public axis code.
       const first = outer + (points ? 0 : (slots - count + 1 - inner) / 2), widths = names.map(n => textWidth(n, catSize, catFont)), stepNow = () => (width - plot.left - plot.right) / long(scrolls ? fits(view_) : slots), room_ = () => 0.9 * (width - plot.left - plot.right) / slots - 4.4;
@@ -786,7 +801,8 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   }
 
   // Axes.
-  const gridline = (axis, at, upright) => axis.gridlineShow !== false && chart.grid.unshift({ ...(upright ? { x1: at, x2: at, y1: plot.top, y2: startY } : { x1: plot.left, x2: endX, y1: at, y2: at }), stroke: alpha(axis.gridlineColor ?? '#E6E6E6', axis.gridlineTransparency), strokeWidth: axis.gridlineThickness ?? 1, strokeDasharray: DASH[axis.gridlineStyle] });
+  if (cell?.empty) { for (const k of ['bars', 'areas', 'lines', 'points', 'errors', 'hulls', 'references', 'texts']) chart[k] = []; delete chart.bands; } // a place without a chart shows its axis only
+  const gridline = (axis, at, upright) => axis.gridlineShow !== false && !cell?.empty && chart.grid.unshift({ ...(upright ? { x1: at, x2: at, y1: plot.top, y2: startY } : { x1: plot.left, x2: endX, y1: at, y2: at }), stroke: alpha(axis.gridlineColor ?? '#E6E6E6', axis.gridlineTransparency), strokeWidth: axis.gridlineThickness ?? 1, strokeDasharray: DASH[axis.gridlineStyle] });
   const valText = { size: valSize, family: valFont, color: val.labelColor ?? SOFT, bold: val.bold, italic: val.italic }, catText = { size: catSize, family: catFont, color: cat.labelColor ?? SOFT, bold: cat.bold, italic: cat.italic };
   // In a grid of small multiples only the outer charts write down the axes.
   const placed = cell?.last !== undefined, edge = placed ? cell.end : endX, tellVal = showVal && (!placed || (flat ? cell.last : cell.first)), tellCat = showCat && (!placed || (flat ? cell.first : cell.last)), zoomed = sliders.value && !flat ? 15.5 : 0;
@@ -819,13 +835,13 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
     names.forEach((name, n) => {
       const at = centre(n);
       if (flat) { const text = textWidth(name, catSize, catFont) > limit + 2.5 ? shorten(name, limit, catSize, catFont) : name; chart.texts.push({ ...catText, x: (placed ? cell.left : plot.left) - 9, y: at, anchor: 'end', text, of: groups[n], title: text !== name ? name : undefined }); return; }
-      if (turned && angle === 90) { chart.texts.push({ ...catText, x: at, y: startY + 7 + (below ?? 0) / 2, anchor: 'end', turn: -90, text: shorten(name, Math.max(20, plot.bottom - 10 - catTitleRoom - (levels ? (categories.length - 1) * (catSize * lineHeight + 1) : 0)), catSize, catFont), of: groups[n], title: name }); return; }
+      if (turned && angle === 90) { chart.texts.push({ ...catText, x: at, y: startY + 7, anchor: 'end', turn: -90, text: shorten(name, Math.max(20, plot.bottom - 10 - catTitleRoom - (levels ? (categories.length - 1) * (catSize * lineHeight + 1) : 0)), catSize, catFont), of: groups[n], title: name }); return; }
       if (turned) { if (at - last < catSize * 1.1) return; last = at; const [x, y] = [at + (3 + catSize * 0.05) * SIN - catSize * COS / 2 - 5.5, startY + catSize * SIN / 2 + (3 + catSize * 0.05) * COS + 2.1]; chart.texts.push({ ...catText, x, y, anchor: 'end', turn: -35, text: shorten(name, Math.min((plot.bottom - 14 - catTitleRoom - (levels ? (categories.length - 1) * (catSize * lineHeight + 1) : 0)) / SIN + 0.5, (x - 1.5) / COS), catSize, catFont), of: groups[n], title: name }); return; }
       chart.texts.push({ ...catText, x: at, y: startY + (wrapped ? 13.5 + catSize / 2 : 7 + catSize * 0.4), anchor: 'middle', of: groups[n], ...(wrapped ? { lines: wrapped[n] } : { text: name }) });
     });
   }
   const axisTitle = (axis, text, below) => {
-    const size = pt(axis.titleFontSize ?? 9), base = { text, size, family: titleFont(axis), color: axis.titleColor ?? SOFT, anchor: 'middle', bold: axis.titleBold, italic: axis.titleItalic };
+    const size = pt(axis.titleFontSize ?? 9), base = { text: cell && below ? shorten(text, cell.wide, size, titleFont(axis)) : text, size, family: titleFont(axis), color: axis.titleColor ?? SOFT, anchor: 'middle', bold: axis.titleBold, italic: axis.titleItalic };
     if (below) chart.texts.push({ ...base, x: plot.left + plot.width / 2, y: height - size * 0.5, foot: true });
     else { const x = right && !flat ? width - size * 0.6 : size * 0.6 + (flat ? sliders.category ? 15.5 : 0 : zoomed); chart.texts.push({ ...base, x, y: plot.top + plot.height / 2, turn: -90, ...(!flat && { side: right ? 'right' : 'left' }) }); }
   };
@@ -834,7 +850,7 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
 
 
   const wall = pick(o.plotArea), url = wall.image?.image?.url && resource(report, wall.image.image.url);
-  if (url) chart.image = { url, fit: wall.image.image.scaling, transparency: wall.transparency };
+  if (url && !cell?.empty) chart.image = { url, fit: wall.image.image.scaling, transparency: wall.transparency };
   return chart;
 }
 
