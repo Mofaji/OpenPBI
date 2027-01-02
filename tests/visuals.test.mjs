@@ -689,7 +689,7 @@ test('a low or a narrow chart leaves out the same texts as in Desktop', () => {
   const rows = ['Jan', 'Feb'].flatMap((m, i) => ['New', 'Old'].map(k => ({ p0: m, t0: m, p1: k, t1: k, p2: 100 + i * 100, t2: String(100 + i * 100) })));
   const said = (width, height, { type = 'clusteredColumnChart', responsive = true, position = 'Top' } = {}) => {
     const html = draw('Cartesian', { fields, rows }, { area: { width, height }, v: { type }, o: { general: [{ responsive }], categoryAxis: [{ showAxisTitle: true }], valueAxis: [{ showAxisTitle: true }], legend: [{ position }] } });
-    const texts = [...html.matchAll(/<text[^>]*>([^<]*)</g)].map(m => m[1]), all = { names: /^J/, values: /^0$/, months: /^Month$/, amounts: /^Amount$/ };
+    const texts = [...html.matchAll(/<text[^>]*>([^<]*)</g)].map(m => m[1]), all = { names: /^J/, values: /^0$/, months: /^M(onth|.*…)$/, amounts: /^A(mount|.*…)$/ }; // a title that is longer than its axis ends with "…"
     return [...Object.keys(all).filter(k => texts.some(t => all[k].test(t))), ...(html.includes('class="legend"') ? [/flex-direction:row;[^"]*"><ul|flex-direction:row;[^"]*"><div/.test(html) ? 'legend beside' : 'legend'] : [])].join(' ');
   };
   const columns = (width, height, more) => said(width, height, more), bars = (width, height) => said(width, height, { type: 'clusteredBarChart' });
@@ -698,7 +698,7 @@ test('a low or a narrow chart leaves out the same texts as in Desktop', () => {
   assert.deepEqual([145, 144, 100, 99].map(h => bars(300, h)), ['names values months amounts legend', 'names values months legend', 'names values months legend', 'names months legend'], 'bars, by their height');
   assert.deepEqual([210, 209, 100, 99].map(w => bars(w, 300)), ['names values months amounts legend', 'names values amounts legend', 'names values amounts legend', 'values amounts legend'], 'bars, by their width');
   assert.deepEqual([210, 209].map(w => columns(w, 300, { position: 'Right' }).split(' legend')[1]), [' beside', ''], 'a legend at the side goes to the top of a narrow chart');
-  assert.equal(columns(90, 60, { responsive: false }), 'names values months amounts legend', 'a chart that is not responsive keeps everything');
+  assert.equal(columns(200, 140, { responsive: false }), 'names values months amounts legend', 'a chart that is not responsive keeps everything');
   assert.deepEqual([upward(30), upward(74), upward(150), upward(300)], [3, 3, 5, 8], 'the axis of values never gets fewer than three steps');
 });
 
@@ -855,4 +855,15 @@ test('boxes of a slicer grow with their letters, and a period that nobody chose 
   const last = data => draw('Slicer', { fields: [{ role: 'Values', label: 'Day', type: 'dateTime' }], rows: [] }, { o: { data: [{ mode: 'Relative', ...data }] }, v: { type: 'slicer' }, theme, chosen: [] });
   assert.match(last(), /<option value="" selected="">Select<\/option>/); assert.match(last(), /No filters applied/); assert.match(last(), /type="number"[^>]*value="1"/);
   assert.match(last({ relativeDuration: 12, relativePeriod: 'Months' }), /<option value="Months" selected="">/); assert.doesNotMatch(last({ relativeDuration: 12, relativePeriod: 'Months' }), /No filters applied/);
+});
+
+test('the names at the end of lines have the colour of the theme, and a title longer than its axis is cut', () => {
+  const fields = [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Series', label: 'Branch', type: 'string' }, { role: 'Y', label: 'A name that is much longer than the axis', format: '#,0' }];
+  const rows = ['Jan', 'Feb', 'Mar'].flatMap(m => ['Ana', 'Ben'].map((b, i) => ({ p0: m, t0: m, p1: b, t1: b, p2: 10 + i * 9, t2: '10' })));
+  const line = (seriesLabels, more) => draw('Cartesian', { fields, rows }, { v: { type: 'lineChart' }, o: { seriesLabels: [{ show: true, ...seriesLabels }], legend: [{ show: false }], ...more } });
+  const color = html => [...html.matchAll(/<text([^>]*)>(?:<title>[^<]*<\/title>)?(?:Ana|Ben)</g)].map(m => /fill="([^"]*)"/.exec(m[1])[1]).sort();
+  assert.deepEqual(color(line({})), look.dataColors, 'without a theme'); assert.deepEqual(color(line({ seriesColor: '#605E5C' })), ['#605E5C', '#605E5C'], 'of an older theme');
+  assert.deepEqual(color(line({ seriesColor: '#605E5C', seriesMatchColor: true })), look.dataColors, 'of the theme of today');
+  const titles = (width, height) => [...draw('Cartesian', { fields, rows }, { area: { width, height }, v: { type: 'columnChart' }, o: { valueAxis: [{ showAxisTitle: true }], legend: [{ show: false }] } }).matchAll(/>(A name[^<]*)</g)].map(m => m[1]);
+  assert.match(titles(320, 200).at(-1), /^A name that.*…$/); assert.equal(titles(320, 900).at(-1), fields[2].label);
 });

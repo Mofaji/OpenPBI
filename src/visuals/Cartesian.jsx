@@ -702,7 +702,7 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
     // Numbers that are text, such as a label measure on the second axis, sit on the columns.
     if (combo) for (const p of track) if (typeof p.value === 'string' && p.value) { const l = pick(raw.labels, undefined, { col: s.m, row: p.r, data }), size = pt(l.fontSize ?? 9); if (l.show === true) chart.texts.push({ x: x(p), y: yScale(tops[p.at].up) - 8 - size / 2, text: p.value, size, family: font(l.fontFamily), color: l.color ?? s.color, anchor: 'middle' }); }
     const label = named_(s), last = (side ? track.slice(0, fits(room.width - side.left - side.right)) : track).findLast(defined); // ponytail: the name stays beside the last point that is in view at the start, also after scrolling
-    if (label.show === true && last) ends.push({ x: x(last), y: scale(last.y), text: s.name, size: pt(label.textSize ?? label.fontSize ?? 9), family: font(label.fontFamily), color: label.seriesMatchColor === false ? label.seriesColor : s.color, lead: label.leaderLines, back: label.enableBackground && alpha(label.backgroundColor ?? '#E1DFDD', label.backgroundTransparency ?? 30) });
+    if (label.show === true && last) ends.push({ x: x(last), y: scale(last.y), text: s.name, size: pt(label.textSize ?? label.fontSize ?? 9), family: font(label.fontFamily), color: label.seriesMatchColor ? s.color : label.seriesColor ?? s.color, lead: label.leaderLines, back: label.enableBackground && alpha(label.backgroundColor ?? '#E1DFDD', label.backgroundTransparency ?? 30) });
   }
   // Straight lines through the points of a series, or of all series together.
   const place = p => scalar ? position(groups[p.at][0].r) : p.at, spot = x => scalar || scatter ? xScale(x) : centre(x);
@@ -841,7 +841,7 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
     });
   }
   const axisTitle = (axis, text, below) => {
-    const size = pt(axis.titleFontSize ?? 9), base = { text: cell && below ? shorten(text, cell.wide, size, titleFont(axis)) : text, size, family: titleFont(axis), color: axis.titleColor ?? SOFT, anchor: 'middle', bold: axis.titleBold, italic: axis.titleItalic };
+    const size = pt(axis.titleFontSize ?? 9), base = { text: shorten(text, below ? cell ? cell.wide : plot.width : plot.height, size, titleFont(axis)), size, family: titleFont(axis), color: axis.titleColor ?? SOFT, anchor: 'middle', bold: axis.titleBold, italic: axis.titleItalic };
     if (below) chart.texts.push({ ...base, x: plot.left + plot.width / 2, y: height - size * 0.5, foot: true });
     else { const x = right && !flat ? width - size * 0.6 : size * 0.6 + (flat ? sliders.category ? 15.5 : 0 : zoomed); chart.texts.push({ ...base, x, y: plot.top + plot.height / 2, turn: -90, ...(!flat && { side: right ? 'right' : 'left' }) }); }
   };
