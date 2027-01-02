@@ -158,6 +158,8 @@ export function Gauge({ o, raw, data, theme, area }) {
     </svg>);
 }
 
+const Sign = ({ state }) => <svg role="img" aria-label={{ good: 'Good', neutral: 'Neutral', bad: 'Bad' }[state]} width="13" height="18" fill="none" stroke="currentColor" strokeWidth="2" style={{ flex: 'none' }}>
+  {state === 'neutral' ? <circle cx="5.5" cy="7.5" r="3.7" fill="currentColor" stroke="none" /> : <path d={state === 'good' ? 'm1 9.2 4 3.8 7.5-7.5' : 'M5.5 3v9M5.5 13.5v2'} />}</svg>;
 export function Kpi({ o, data, theme, area }) {
   const at = role(data, 'Indicator')[0], goals = role(data, 'Goal'), trend = role(data, 'TrendLine')[0], points = data.rows.filter(r => typeof r['p' + at] === 'number'), last = points.at(-1) ?? data.rows.at(-1) ?? {};
   const n = pick(o.indicator), g = pick(o.goals), s = pick(o.status), t = pick(o.trendline), value = last['p' + at], goal = goals.length ? last['p' + goals[0]] : undefined, format = data.fields[at]?.format;
@@ -166,15 +168,15 @@ export function Kpi({ o, data, theme, area }) {
   const x = scaleLinear().domain([0, Math.max(1, points.length - 1)]).range([0, area.width]), all = points.map(r => r['p' + at]), low = Math.min(...all), high = Math.max(...all), y = scaleLinear().domain([low, high > low ? high : low + 1]).range([area.height, 0]);
   const gap = goal ? (value - goal) / Math.abs(goal) : undefined, plus = gap > 0 ? '+' : '', distance = (g.distanceLabel ?? 'Percent').toLowerCase().split(', ').map(k => plus + (k === 'value' ? display(value - goal, { format, units, precision: g.labelPrecision, loose: true }) : display(gap, { format: '#,0.00%' }))).join(', ');
   // Without a goal there is nothing to judge: no colour and no sign. With several ones the value is neutral and no distance is named. The lines are as high as their letters, and the goal stands closer to the value than that: both measured in Desktop.
-  const judged = goal !== undefined, face = font(n.fontFamily), goalFace = font(g.fontFamily), far = g.showDistance !== false && goals.length === 1 && gap !== undefined && `(${distance})`;
+  const judged = goal !== undefined, face = font(n.fontFamily), goalFace = font(g.fontFamily), lift = Math.max(0.6 * gs, 10.5) - 0.81 * textHeight(gs, goalFace), far = g.showDistance !== false && goals.length === 1 && gap !== undefined && `(${distance})`;
   const aims = judged && [g.showGoal !== false && `${g.goalText ?? 'Goal'}: ${goals.map(k => display(last['p' + k], { format, units, precision: g.labelPrecision, loose: true })).join(', ')}`, far].filter(Boolean).join(' ');
   return (
     <div className="fill" style={{ position: 'relative' }} data-i={data.rows.indexOf(last)}>
       {t.show !== false && trend !== undefined && points.length > 1 && <svg width={area.width} height={area.height} aria-hidden style={{ position: 'absolute' }}><path d={areaShape().x((_, i) => x(i)).y0(area.height).y1(r => y(r['p' + at]))(points)} fill={judged ? color : SOFT} fillOpacity={(t.transparency ?? 20) / 100 /* the other way round in Desktop too */} /></svg>}
       <div style={{ position: 'relative', height: '100%', padding: '0 8px', display: 'flex', flexDirection: 'column', alignItems: { left: 'flex-start', right: 'flex-end' }[n.horizontalAlignment] ?? 'center', justifyContent: { top: 'flex-start', bottom: 'flex-end' }[n.verticalAlignment] ?? 'center' }}>
-        <div style={{ display: 'flex', alignItems: 'center', fontFamily: face, fontSize: size, fontWeight: n.bold ? 700 : 400, color: n.fontColor ?? (judged ? color : INK), lineHeight: `${textHeight(size, face)}px` }}>{display(value, { format, units, precision: n.indicatorPrecision, loose: true })}{n.showIcon !== false && judged && <span style={{ fontSize: 18, lineHeight: 1, marginLeft: 5 }}>{{ good: '✓', neutral: '•', bad: '!' }[state]}</span>}</div>
-        {aims && <div style={{ position: 'relative', top: Math.max(0.6 * gs, 10.5) - 0.81 * textHeight(gs, goalFace), whiteSpace: 'nowrap', fontFamily: goalFace, fontSize: gs, lineHeight: `${textHeight(gs, goalFace)}px`, color: g.goalFontColor ?? g.fontColor ?? INK }}>{aims}</div>}
-        {trend !== undefined && d.show === true && <div style={{ fontFamily: font(d.lastDateFontFamily), fontSize: pt(d.fontSize ?? 9), color: d.lastDateFontColor ?? INK }}>{last['t' + trend]}</div>}
+        <div style={{ display: 'flex', alignItems: 'center', fontFamily: face, fontSize: size, fontWeight: n.bold ? 700 : 400, color: n.fontColor ?? (judged ? color : INK), lineHeight: `${textHeight(size, face)}px` }}>{display(value, { format, units, precision: n.indicatorPrecision, loose: true })}{n.showIcon !== false && judged && <Sign state={state} />}</div>
+        {aims && <div style={{ position: 'relative', top: lift, whiteSpace: 'nowrap', fontFamily: goalFace, fontSize: gs, lineHeight: `${textHeight(gs, goalFace)}px`, color: g.goalFontColor ?? g.fontColor ?? INK }}>{aims}</div>}
+        {trend !== undefined && d.show === true && <div style={{ position: 'relative', top: aims ? lift : 0, fontFamily: font(d.lastDateFontFamily), fontSize: pt(d.fontSize ?? 9), color: d.lastDateFontColor ?? INK }}>{last['t' + trend]}</div>}
       </div>
     </div>);
 }

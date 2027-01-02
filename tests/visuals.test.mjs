@@ -209,6 +209,11 @@ test('cards have their texts where Desktop has them', () => {
   const fields = ['A', 'B'].map(label => ({ role: 'Data', label, format: '#,0' })), tiles = (o, more) => draw('CardNew', { fields, rows: [{ p0: 1, p1: 2, t0: '1', t1: '2' }] }, { area: { width: 320, height: 100 }, o, ...more });
   const [name, value] = style(tiles({})); assert.deepEqual([name['line-height'], value['line-height'], value['margin-top']], ['normal', 'normal', '2px']);
   assert.match(tiles({ layout: [{ id: 'default', paddingUniform: 12, cellPadding: 12 }] }, { theme: { ...look, classic: true } }), /padding:12px[^"]*gap:12px[^"]*repeat\(2, 142px\);grid-auto-rows:76px/);
+  // Its ground has the colour of the theme's background. Only "show" without a state takes it away; the same for the state "default" and that of the layout count for nothing.
+  const ground = o => /data-i="0" style="background:([^;]*)/.exec(tiles(o, { theme: { ...look, background: '#FAFAFA' } }))[1];
+  assert.deepEqual([{}, { fillCustom: [{ id: 'default', show: false }] }, { layout: [{ id: 'default', backgroundShow: false }] }, { fillCustom: [{ id: 'default', fillColor: '#123456' }] }, { fillCustom: [{ show: false }] }, { fillCustom: [{ show: false }, { id: 'default', show: true, fillColor: '#123456' }] }].map(ground), ['#FAFAFA', '#FAFAFA', '#FAFAFA', '#123456', 'transparent', 'transparent']);
+  // The names of a multi-row card end 20 pixels before the next column, and a scroll bar takes no room from the columns.
+  assert.match(many(200), /padding-right:20px[^>]*>/); assert.match(many(240), /overflow-x:hidden/); assert.match(many(240), /width:228px/);
 });
 
 test('a KPI writes its value and its goal in full, unless the report chose a unit', () => {
@@ -225,16 +230,18 @@ test('a KPI has the looks of Desktop: its colours, its sign, the places of its l
   };
   const area = html => /<path d="[^"]*" fill="([^"]*)" fill-opacity="([^"]*)"/.exec(html).slice(1), plain = html => html.replace(/<[^>]*>/g, '|').replace(/\|+/g, '|');
   // The distance has thousands, two decimals and its sign.
-  assert.equal(plain(kpi()), '|13,095|✓|Goal: 1,000 (+1,209.50%)|'); assert.deepEqual(area(kpi()), ['#1AAB40', '0.2']);
+  assert.equal(plain(kpi()), '|13,095|Goal: 1,000 (+1,209.50%)|'); assert.deepEqual(area(kpi()), ['#1AAB40', '0.2']);
   // No goal: nothing to judge, so no colour and no sign. Several goals: neutral, without a distance.
   assert.equal(plain(kpi([])), '|13,095|'); assert.deepEqual(area(kpi([])), ['var(--page-soft, #605E5C)', '0.2']); assert.match(kpi([]), /color:var\(--page-ink, #252423\)[^>]*>13,095/);
-  assert.equal(plain(kpi([42, 4000])), '|13,095|•|Goal: 42, 4,000|'); assert.deepEqual(area(kpi([42, 4000]))[0], '#D9B300');
-  assert.equal(plain(kpi([1000], { goals: [{ showGoal: false }] })), '|13,095|✓|(+1,209.50%)|');
+  assert.equal(plain(kpi([42, 4000])), '|13,095|Goal: 42, 4,000|'); assert.deepEqual(area(kpi([42, 4000]))[0], '#D9B300');
+  assert.equal(plain(kpi([1000], { goals: [{ showGoal: false }] })), '|13,095|(+1,209.50%)|');
+  // The sign is a drawing of 13 pixels directly after the value.
+  const sign = html => /<svg role="img" aria-label="([^"]*)" width="13"/.exec(html)?.[1]; assert.deepEqual([kpi(), kpi([99999]), kpi([42, 4000]), kpi([])].map(sign), ['Good', 'Bad', 'Neutral', undefined]);
   // "Transparency" counts the other way round in Desktop: 0 cannot be seen.
   assert.deepEqual([0, 50].map(transparency => area(kpi([1000], { trendline: [{ transparency }] }))[1]), ['0', '0.5']);
   // Lines of the height of their letters, the goal moved up to the value: 10.6 pixels from the line of the value to the foot of its letters.
   const [value, goal] = [...kpi().matchAll(/line-height:([\d.]+)px/g)].map(m => +m[1]); assert.deepEqual([value, goal], [37, 22]);
-  assert.match(kpi(), /top:-7\.\d+px/);
+  assert.match(kpi(), /top:-7\.\d+px/); assert.equal(kpi([1000], { lastDate: [{ show: true }] }).match(/top:-7\.\d+px/g).length, 2); // the date goes with the goal
 });
 
 test('the arc of a gauge is as large and stands where it does in Desktop', () => {
@@ -614,6 +621,11 @@ test('the scroll bar below columns is whole', () => {
 const { Visual, titlesOf } = await import('../src/visuals/Visual.jsx'), classes = { largeTitle: { fontSize: 14, fontFace: 'DIN' }, lightLabel: { fontSize: 10, fontFace: 'Letters' } };
 const framed = (box, { type = 'columnChart', ...v } = {}, text = classes) => renderToStaticMarkup(createElement(Visual, { v: { id: 'v', type, width: 300, height: 200, o: {}, box, ...v }, ui: { report: 'r', theme: { ...look, text }, selections: {} } }));
 
+test('what has no room left below the titles does not stand outside the visual', () => {
+  const cut = (height, type) => /^<div class="visual[^>]*overflow:hidden/.test(framed({ title: { text: 'Sales' }, subTitle: { show: true, text: 'by Month' } }, { type, height }));
+  assert.deepEqual([cut(50), cut(200), cut(50, 'slicer')], [true, false, false]); // the list of a dropdown opens over its neighbours
+});
+
 test('a subtitle stays on one line unless the report lets it go over several, and then it takes the room of all of them', () => {
   const room = (letters, titleWrap) => +/<svg[^>]* height="([\d.]+)"/.exec(framed({ title: { text: 'Sales' }, subTitle: { show: true, text: 'x'.repeat(letters), titleWrap } }, { type: 'shape', o: { shape: [{ tileShape: 'line' }] } }))[1];
   assert.deepEqual([room(25), room(75), room(25, true), room(75, true)], [154, 154, 154, 120]);
@@ -813,4 +825,34 @@ test('a stack in small multiples has no total where it has no value, and a combo
   const lines = of('lineStackedColumnComboChart', { valueAxis: [{ secShow: false }] }).map(svg => near(svg)), [[, high], [, higher]] = lines;
   function near(svg) { const [, d] = /<path d="([^"]*)" fill="none"/.exec(svg); return [d.split('M').length - 1, ...new Set([...d.matchAll(/,([\d.]+)/g)].map(m => Math.round(m[1])))]; }
   assert.deepEqual([lines.map(l => l.length), lines[0][0], lines[1][0], high > higher], [[2, 2], 2, 1, true], `Ana 40, Ben 80, both level: ${JSON.stringify(lines)}`);
+});
+
+test('slicers have the looks of Desktop: a header, square marks, the letters of the theme', () => {
+  const text = { title: { fontSize: 12, fontFace: 'Verdana', color: '#005500' }, largeLightLabel: { fontSize: 12.6, fontFace: 'Arial', color: '#111111' }, lightLabel: { fontSize: 10.5, fontFace: 'Tahoma', color: '#222222' }, smallLabel: { fontSize: 9, fontFace: 'Georgia', color: '#333333' }, label: { fontSize: 11.25, fontFace: 'Impact' } }, theme = { ...look, text, foreground: '#242424', background: '#FAFAFA' };
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'], slicer = (o = {}, { type = 'slicer', name = 'Slicer', ...more } = {}) => draw(name, { fields: [{ role: 'Values', label: 'Month' }], rows: months.map(m => ({ p0: m, t0: m })) }, { o, v: { type, ...more.v }, theme, chosen: [], ...more });
+  const mode = m => ({ data: [{ mode: m }] }), header = html => />Month<\/div>/.test(html);
+  // The name of the field stands above every older slicer, in the letters of a title, unless the report takes it away. The newer ones have a title instead.
+  for (const o of [{}, mode('Dropdown'), mode('Tile'), { header: [{ show: true }] }]) assert.match(slicer(o), /font-family:Verdana[^"]*font-size:16px[^"]*color:#005500[^"]*">Month<\/div>/, JSON.stringify(o));
+  assert.deepEqual([slicer({ header: [{ show: false }] }), slicer({}, { type: 'listSlicer' }), slicer({}, { type: 'textSlicer' })].map(header), [false, false, false]);
+  // Marks are square, also where only one value can be chosen; round are those of a slicer that must have a value and those of the newer list.
+  const round = (selection, more) => /class="choices[^"]* round"/.test(slicer({ selection: [selection] }, more));
+  assert.deepEqual([round({}), round({ singleSelect: true }), round({ singleSelect: false }), round({ strictSingleSelect: true }), round({}, { type: 'listSlicer' }), round({ singleSelect: false }, { type: 'listSlicer' })], [false, false, false, true, true, false]);
+  // The letters: of the list, of a dropdown (which has no ground of its own), of the newer list (only the size), of the newer text slicer.
+  assert.match(slicer(), /<label style="padding:4px 8px[^"]*line-height:normal;font-family:Arial[^"]*font-size:16\.8px;color:#242424/); assert.match(slicer({ items: [{ textSize: 9, padding: 8 }] }), /<label style="padding:8px 8px[^"]*font-size:12px/);
+  assert.match(slicer(mode('Dropdown')), /<button[^>]*font-family:Tahoma[^"]*font-size:14px;[^"]*color:#222222;background:transparent;border:1px solid #EAEAEA/); assert.match(slicer({ ...mode('Dropdown'), items: [{ textSize: 14, background: '#123456' }] }), /<button[^>]*font-size:18\.6+\d*px;[^"]*background:#123456/);
+  assert.match(slicer({}, { type: 'listSlicer' }), /font-family:&quot;Segoe UI&quot;[^"]*font-size:16px/); assert.match(slicer({}, { type: 'textSlicer' }), /<input type="search"[^>]*font-family:Impact[^"]*font-size:15px/);
+  // Tiles fill their columns evenly: six values that would fit into five rows stand in two columns of three.
+  assert.match(slicer(mode('Tile'), { area: { width: 390, height: 266 } }), /--shown:2;--lines:3/); assert.match(slicer(mode('Tile')), /<label style="[^"]*font-family:Tahoma[^"]*font-size:14px;color:#222222[^"]*background:#FAFAFA/);
+  // Buttons have the face of a title; under the older themes their text stands at the left.
+  const button = classic => /<button[^>]*style="([^"]*)"/.exec(slicer({}, { type: 'advancedSlicerVisual', name: 'ButtonSlicer', theme: { ...theme, classic } }))[1];
+  assert.match(button(), /font-family:Verdana/); for (const [style, side, padding] of [[button(), 'center', '0'], [button(true), 'flex-start', '0 12px']]) for (const one of ['flex-direction:column', 'justify-content:center', 'align-items:' + side, 'padding:' + padding]) assert.ok(style.split(';').includes(one), one);
+});
+
+test('boxes of a slicer grow with their letters, and a period that nobody chose filters nothing', () => {
+  const theme = { ...look, text: { smallLabel: { fontSize: 9, fontFace: 'Georgia', color: '#333333' } } }, between = (o, more) => draw('Slicer', { fields: [{ role: 'Values', label: 'Steps', type: 'int64' }], rows: [1, 9].map(n => ({ p0: n, t0: String(n) })) }, { o: { data: [{ mode: 'Between' }], ...o }, v: { type: 'slicer', range: true }, theme, chosen: [], ...more });
+  assert.match(between(), /class="box" style="font-family:Georgia[^"]*font-size:12px;color:#333333/); assert.match(between({ numericInputStyle: [{ textSize: 14 }] }), /class="box" style="[^"]*font-size:18\.6/);
+  const line = classic => /--color:([^;]*)/.exec(between({}, { theme: { ...theme, classic } }))[1]; assert.equal(line(), 'var(--page-ink, #252423)'); assert.equal(line(true), 'var(--page-soft, #605E5C)');
+  const last = data => draw('Slicer', { fields: [{ role: 'Values', label: 'Day', type: 'dateTime' }], rows: [] }, { o: { data: [{ mode: 'Relative', ...data }] }, v: { type: 'slicer' }, theme, chosen: [] });
+  assert.match(last(), /<option value="" selected="">Select<\/option>/); assert.match(last(), /No filters applied/); assert.match(last(), /type="number"[^>]*value="1"/);
+  assert.match(last({ relativeDuration: 12, relativePeriod: 'Months' }), /<option value="Months" selected="">/); assert.doesNotMatch(last({ relativeDuration: 12, relativePeriod: 'Months' }), /No filters applied/);
 });
