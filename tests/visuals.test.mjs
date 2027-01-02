@@ -15,7 +15,7 @@ import { barOf, best, layout, open, remove, resolve, split, start, swap } from '
 // The visuals themselves, drawn as text. Without a browser every letter is 10 pixels wide, and only some fonts have the heights that they have in one. "Real" is as wide and as high as Segoe UI.
 register('./jsx.mjs', import.meta.url);
 const HIGH = { DIN: [0.8275, 0.2], Letters: [1.079, 0.251], Real: [1.079, 0.251] };
-const WIDE = new Map(Object.entries({ 217: ',.', 242: 'il', 274: ' ', 313: 'f', 339: 't', 348: 'r', 357: 'J', 424: 's', 462: 'c', 471: 'L', 479: 'v', 484: 'y', 488: 'F', 497: 'k', 509: 'a', 523: 'e', 524: 'T', 531: 'S', 539: '0123456789', 560: 'P', 566: 'hnu', 573: 'B', 586: 'o', 588: 'pb', 589: 'dg', 619: 'C', 645: 'A', 701: 'D', 710: 'H', 723: 'w', 733: '…', 748: 'N', 754: 'O', 818: '%', 861: 'm', 898: 'M', 934: 'W' }).flatMap(([wide, letters]) => [...letters].map(l => [l, wide / 1000])));
+const WIDE = new Map(Object.entries({ 217: ',.', 242: 'il', 274: ' ', 302: '()', 313: 'f', 339: 't', 348: 'r', 357: 'J', 424: 's', 462: 'c', 471: 'L', 479: 'v', 484: 'y', 488: 'F', 497: 'k', 509: 'a', 523: 'e', 524: 'T', 531: 'S', 539: '0123456789', 560: 'P', 566: 'hnu', 573: 'B', 586: 'o', 588: 'pb', 589: 'dg', 619: 'C', 645: 'A', 701: 'D', 710: 'H', 723: 'w', 733: '…', 748: 'N', 754: 'O', 818: '%', 861: 'm', 898: 'M', 934: 'W' }).flatMap(([wide, letters]) => [...letters].map(l => [l, wide / 1000])));
 globalThis.document = { createElement: () => { const context = { measureText(t) { const [, size, family] = /([\d.]+)px "?(\w+)/.exec(this.font) ?? [], [up, down] = HIGH[family] ?? []; return { width: family === 'Real' ? [...String(t)].reduce((sum, l) => sum + WIDE.get(l) * size * (/^700/.test(this.font) ? 1.067 : 1), 0) : 10 * String(t).length, ...(up && { fontBoundingBoxAscent: up * size, fontBoundingBoxDescent: down * size }) }; } }; return { getContext: () => context }; } };
 const drawn = Object.assign({}, ...await Promise.all(['Cards', 'Cartesian', 'Parts', 'Slicers', 'Tables', 'Tree'].map(name => import(`../src/visuals/${name}.jsx`)))), look = { dataColors: ['#118DFF', '#12239E'], text: {} };
 const draw = (name, data, { o = {}, v, ui, ...props } = {}) => renderToStaticMarkup(createElement(drawn[name], { v: { id: 'v', o, ...v }, o: fill(o, data), raw: o, data, theme: look, area: { width: 320, height: 300 }, ui: { isOn: () => true, isPicked: () => false, memo: {}, spots: new Map(), tip() {}, menu() {}, ...ui }, ...props }));
@@ -866,4 +866,40 @@ test('the names at the end of lines have the colour of the theme, and a title lo
   assert.deepEqual(color(line({ seriesColor: '#605E5C', seriesMatchColor: true })), look.dataColors, 'of the theme of today');
   const titles = (width, height) => [...draw('Cartesian', { fields, rows }, { area: { width, height }, v: { type: 'columnChart' }, o: { valueAxis: [{ showAxisTitle: true }], legend: [{ show: false }] } }).matchAll(/>(A name[^<]*)</g)].map(m => m[1]);
   assert.match(titles(320, 200).at(-1), /^A name that.*…$/); assert.equal(titles(320, 900).at(-1), fields[2].label);
+});
+
+// Measured in funnels of Desktop that are 60 to 600 pixels high and 80 to 640 wide, under two base themes (letters of 10.5 and of 10 points).
+test('a funnel has its bars, lines and texts where Desktop has them', () => {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'], funnel = (width, height, { size = 10.5, names = months, amounts = [350, 450, 610, 710, 500, 550], ...o } = {}) => {
+    const own = { fontSize: size, fontFamily: 'Real' }, html = draw('Funnel', { fields: [{ role: 'Category', label: 'Month', type: 'string' }, { role: 'Y', label: 'Amount', format: '#,0' }], rows: names.map((n, i) => ({ p0: n, t0: n, p1: amounts[i % 6], t1: String(amounts[i % 6]) })) },
+      { area: { width, height }, o: { categoryAxis: [{ ...own, ...o.category }], labels: [{ ...own, ...o.labels }], percentBarLabel: [{ ...own, ...o.percent }] } });
+    const bars = [...html.matchAll(/<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([-\d.]+)"/g)].map(m => { const [x, y, w, h] = m.slice(1).map(Number); return { left: x, right: x + w, top: y, foot: y + h }; });
+    const texts = [...html.matchAll(/<text x="([-\d.]+)" y="([-\d.]+)"[^>]*text-anchor="(\w+)"[^>]*>(?:<title>[^<]*<\/title>)?([^<]*)</g)].map(([, x, y, side, text]) => ({ x: +x, y: +y, side, text })), shares = texts.filter(t => /%$/.test(t.text) && t.side === 'middle');
+    return { html, top: bars[0].top, foot: bars.at(-1).foot, left: Math.min(...bars.map(b => b.left)), right: Math.max(...bars.map(b => b.right)), bars, texts, lines: /<path/.test(html), shares,
+      names: names.filter(n => texts.some(t => t.text === n)), values: texts.filter(t => /^\d+$/.test(t.text)).map(t => (t.side === 'start' ? 'beside ' : t.side === 'end' ? 'end ' : '') + t.text) };
+  };
+  const wrong = [], check = (what, got, seen) => { if (!(Math.abs(got - seen) <= 1.7)) wrong.push(`${what}: ${got}, in Desktop ${seen}`); };
+  // [width, height, top of the first bar, foot of the last one, left and right end of the longest one, points]
+  for (const [w, h, top, foot, left, right, size] of [[200, 60, 1.6, 59.6, 5.7, 194.9], [200, 80, 2, 79.3, 43, 194.6], [200, 120, 2.6, 118.6, 43, 194.6], [200, 140, 29.2, 110.5, 43, 194.6], [200, 180, 33.3, 146.5, 43, 194.6], [250, 200, 34.5, 163.7, 43.3, 245.1], [250, 320, 46.7, 271.5, 43.3, 245.1], [250, 500, 69.8, 428.4, 43.3, 245.1],
+    [250, 600, 119.7, 478.5, 43.3, 245.1], [200, 140, 28.4, 112.8, 41.1, 194.1, 10], [200, 180, 32.4, 148.7, 41.1, 194.1, 10], [230, 232, 36.2, 194, 42.3, 224.6, 10]]) {
+    const f = funnel(w, h, { size }); for (const [name, seen] of Object.entries({ top, foot, left, right })) check(`${name} in ${w} x ${h} (${size ?? 10.5} pt)`, f[name], seen);
+    assert.deepEqual([f.lines, f.shares.length, f.names.length], [h >= 140, h >= 140 ? 2 : 0, h >= 80 ? 6 : 0], `${w} x ${h}`);
+  }
+  const two = { names: ['New', 'Old'], amounts: [1902, 1268] }; for (const [h, top, foot] of [[140, 40.6, 97.6], [300, 90.5, 207.7], [600, 240.4, 357.7]]) { const f = funnel(160, h, two); check(`top of two in ${h}`, f.top, top); check(`foot of two in ${h}`, f.foot, foot); }
+  const year = { names: Array.from({ length: 12 }, (_, i) => 'M' + i) }; assert.deepEqual([100, 150, 200, 240].map(h => { const f = funnel(240, h, year); return [f.names.length, f.lines]; }), [[0, false], [12, false], [12, false], [12, true]], 'twelve bars');
+  check('first share', funnel(250, 600).shares[0].y - 4.9, 68); check('last share', funnel(250, 200).shares[1].y - 4.9, 188.9); assert.deepEqual(funnel(250, 200).shares.map(s => s.text), ['100%', '157.1%']);
+  // Values stand in the bar when it is high enough, else beside it: not outside the visual, and not over another one.
+  for (const [w, h, size, ...seen] of [[200, 60, 10.5], [200, 80, 10.5, 450], [200, 100, 10.5, 450], [200, 100, 10, 350], [200, 120, 10.5, 350, 450], [200, 140, 10.5, 350], [200, 140, 10, 350], [200, 160, 10.5, 350], [200, 160, 10, 350, 450], [200, 180, 10.5, 350, 450], [120, 200, 10.5], [160, 200, 10.5, 350], [240, 200, 10.5, 350, 450, 500], [280, 200, 10.5, 350, 450, 500, 550], [500, 200, 10.5, 350, 450, 610, 500, 550]])
+    assert.deepEqual(funnel(w, h, { size }).values, seen.map(n => 'beside ' + n), `beside the bars in ${w} x ${h} (${size} pt)`);
+  for (const [h, size, inside] of [[224, 10.5, false], [228, 10.5, true], [204, 10, false], [208, 10, true]]) assert.equal(funnel(230, h, { size }).values[0], inside ? '350' : 'beside 350', `${h} high, ${size} pt`);
+  assert.deepEqual([13, 14].map(fontSize => funnel(230, 260, { labels: { fontSize } }).values[0]), ['350', 'beside 350'], 'larger letters');
+  assert.deepEqual(funnel(280, 260, { labels: { labelPosition: 'OutsideEnd' } }).values, ['beside 350', 'beside 450', 'end 610', 'end 710', 'beside 500', 'beside 550']);
+  // Long names are cut, and the longest bars begin before the end of them.
+  const long = ['A name that has very many words in it', 'Second name with a few more words', 'The third name is somewhat shorter']; for (const [w, left, ...seen] of [[140, 45, 'A na…', 'Secon…', 'The th…'], [280, 80.3, 'A name that…', 'Second name…', 'The third na…'], [640, 171.9, 'A name that has very many wor…', 'Second name with a few more…', 'The third name is somewhat sh…']]) {
+    const f = funnel(w, 200, { names: long, amounts: [610, 710, 500] }); check(`left end beside long names in ${w}`, f.left, left); assert.deepEqual(f.texts.filter(t => t.text.endsWith('…')).map(t => t.text), seen, String(w));
+  }
+  // Shares have two decimal places unless the report says otherwise, and the first bar has its value.
+  const said = labels => funnel(230, 260, { labels }).texts.filter(t => t.side === 'middle').slice(2).map(t => t.text).slice(0, 2).concat(funnel(230, 260, { labels }).texts.filter(t => t.side === 'middle').at(-1).text);
+  for (const [labels, ...seen] of [[{ funnelLabelStyle: 'Percent of first' }, '350', '128.57%', '157.14%'], [{ funnelLabelStyle: 'Percent of previous' }, '350', '128.57%', '110%'], [{ funnelLabelStyle: 'Percent of first', percentageLabelPrecision: 0 }, '350', '129%', '157%'], [{ funnelLabelStyle: 'Data, percent of first', percentageLabelPrecision: 1 }, '350', '450 (128.6%)', '550 (157.1%)'], [{ funnelLabelStyle: 'Data, percent of previous' }, '350', '450 (128.57%)', '550 (110%)']]) assert.deepEqual(said(labels), seen, JSON.stringify(labels));
+  assert.deepEqual(wrong, []);
 });

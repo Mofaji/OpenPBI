@@ -71,34 +71,36 @@ export function Pie({ v, o, raw, data, theme, area, ui }) {
       </g></svg></Legend>);
 }
 
+const percent = (share, precision) => display(share, { format: '0%', precision }).replace(/\.0+%$|(\.\d*[1-9])0+%$/, '$1%');
 export function Funnel({ o, raw, data, theme, area, ui }) {
   const category = role(data, 'Category')[0], measures = role(data, 'Y');
   const parts = category === undefined ? measures.map(m => ({ name: data.fields[m].label, value: data.rows[0]?.['p' + m], text: data.rows[0]?.['t' + m], i: 0, m, r: data.rows[0] }))
     : data.rows.map((r, i) => ({ name: r['t' + category] || '(Blank)', value: r['p' + measures[0]], text: r['t' + measures[0]], i, m: measures[0], r }));
   for (const p of parts) if (p.r?.part !== undefined) p.lit = p.r.part?.['p' + p.m] ?? 0;
   const now = p => p?.lit ?? p?.value ?? 0; // with the share a click in another visual marks, the texts are about that share
-  const c = pick(o.categoryAxis), l = pick(o.labels), bar = pick(o.percentBarLabel), first = now(parts[0]) || 1, most = Math.max(1e-12, ...parts.map(p => p.value ?? 0));
-  const cs = pt(c.fontSize ?? 9), family = font(c.fontFamily), left = c.show === false ? 0 : Math.min(area.width * 0.4, Math.max(0, ...parts.map(p => textWidth(p.name, cs, family)))) + 10;
-  const bs = pt(bar.fontSize ?? 9), ends = bar.show !== false ? bs * lineHeight + 21.5 : 0, width = area.width - left, step = (area.height - 2 * ends) / Math.max(1, parts.length), middle = left + width / 2, size = pt(l.fontSize ?? 9);
-  const edge = (y, share, top) => { const w = Math.max(2, width * share); return <g key={y}><path d={`M${middle - w / 2},${y - 7}v14m0,-7H${middle + w / 2}m0,-7v14`} fill="none" stroke="#C8C6C4" /><Text x={middle} y={top ? bs * 0.85 : area.height - bs * 0.8} anchor="middle" size={bs} family={font(bar.fontFamily)} color={bar.color ?? SOFT} text={display(share * most / first, { format: '0.0%' }).replace('.0%', '%')} /></g>; };
+  const c = pick(o.categoryAxis), bar = pick(o.percentBarLabel), first = now(parts[0]) || 1, most = Math.max(1e-12, ...parts.map(p => p.value ?? 0)), n = parts.length;
+  // The rooms of Desktop: a bar with its gap gets 60 pixels at most. With less than 12 for each bar there are no texts, and the lines above and below the bars need as much as two and a half more.
+  const cs = pt(c.fontSize ?? 9), family = font(c.fontFamily), bs = pt(bar.fontSize ?? 9), bh = textHeight(bs, font(bar.fontFamily)), low = area.height <= 12 * n, lines = bar.show !== false && area.height - 2 * bh > 12 * n + 18, named = c.show !== false && !low;
+  const left = named ? Math.min(area.width / 4 + 5.5, Math.max(0, ...parts.map(p => textWidth(p.name, cs, family))) + 12) : 0, width = Math.max(1, area.width - left - 10), middle = left + 5 + width / 2;
+  const all = lines ? Math.min(area.height - 2 * bh, 60 * n + 90) : Math.min(area.height, 60 * n), step = all / (n + (lines ? 1.4 : 0.1)), h = step * 0.9, top = (area.height - all) / 2 + step * (lines ? 0.75 : 0.1), beside = [];
+  const edge = (y, share, up) => { const w = Math.max(2, width * share), d = step * 0.225; return <g key={y}><path d={`M${middle - w / 2},${y - d}v${2 * d}m0,${-d}H${middle + w / 2}m0,${-d}v${2 * d}`} fill="none" stroke="#C8C6C4" /><Text x={middle} y={up ? y - d - 5 - bs * 0.35 : y + d + 1.6 + bs * 0.65} anchor="middle" size={bs} family={font(bar.fontFamily)} color={bar.color ?? SOFT} text={percent(share * most / first, 1)} /></g>; };
   return (
     <svg width={area.width} height={area.height} aria-hidden>
-      {ends > 0 && parts.length > 0 && <>{edge(ends - 12, now(parts[0]) / most, true)}{edge(area.height - ends + 12, now(parts.at(-1)) / most, false)}</>}
+      {lines && n > 0 && <>{edge(top - h / 2, now(parts[0]) / most, true)}{edge(top + (n - 1) * step + h * 1.5, now(parts.at(-1)) / most, false)}</>}
       {parts.map((p, k) => {
-        const whole = Math.max(1, width * (p.value ?? 0) / most), w = Math.max(1, width * now(p) / most), y = ends + k * step + step * 0.05, h = step * 0.9, color = pick(raw.dataPoint, undefined, { col: p.m, row: p.r, data }).fill ?? theme.dataColors[0];
+        const whole = Math.max(1, width * (p.value ?? 0) / most), w = Math.max(1, width * now(p) / most), y = top + k * step, color = pick(raw.dataPoint, undefined, { col: p.m, row: p.r, data }).fill ?? theme.dataColors[0];
         const own = pick(raw.labels, undefined, { row: p.r, data }), style = own.funnelLabelStyle ?? 'Data', value = p.lit === undefined && (p.r?.['f' + p.m] || own.labelDisplayUnits === 1 && own.labelPrecision === undefined) ? p.text : display(now(p), { format: data.fields[p.m]?.format, units: own.labelDisplayUnits ?? 0, precision: own.labelPrecision, reference: most });
-        const share = x => display(now(p) / (x || 1), { format: '0%', precision: own.percentageLabelPrecision ?? 1 }).replace('.0%', '%');
         // The first bar has nothing to be a share of.
-        const part = /percent of (first|previous)/i.exec(style)?.[1].toLowerCase(), of = part && (k || !style.includes('Data')) && share(part === 'first' ? first : now(parts[k - 1] ?? p));
-        const text = [style.includes('Data') && value, of && (style.includes('Data') ? `(${of})` : of)].filter(Boolean).join(' ');
-        // A label outside the bar moves inside when it does not fit between the bar and the edge.
-        const tw = textWidth(text, size, font(own.fontFamily)), end = own.labelPosition === 'OutsideEnd', out = (end ? (width - w) / 2 > tw + 8 : tw + 8 > w);
-        const shown = own.show !== false && (!out || (width - w) / 2 > 0);
+        const part = k > 0 && /percent of (first|previous)/i.exec(style)?.[1].toLowerCase(), of = part && percent(now(p) / ((part === 'first' ? first : now(parts[k - 1])) || 1), own.percentageLabelPrecision ?? 2);
+        const text = !of ? value : style.includes('Data') ? `${value} (${of})` : of;
+        // A value stands in its bar when that is large enough, else beside it, if it fits there and covers no other one.
+        const size = pt(own.fontSize ?? 9), high = textHeight(size, font(own.fontFamily)), tw = textWidth(text, size, font(own.fontFamily)), end = own.labelPosition === 'OutsideEnd', inside = h + 0.01 >= high + 4 && tw + 8 <= w, x = middle + w / 2 + 8, at = y + h / 2, out = end ? x + tw <= area.width : !inside;
+        const shown = own.show !== false && !low && (out ? x + tw <= area.width && at >= high / 2 && !beside.some(b => at - b.at < (high + b.high) / 2 && x < b.end && b.x < x + tw) : inside); if (shown && out) beside.push({ x, end: x + tw, at, high });
         return <g key={k}>
           {p.lit !== undefined && <rect x={middle - whole / 2} y={y} width={whole} height={h} fill={color} opacity={0.4} data-i={p.i} data-m={p.m} />}
           <rect x={middle - w / 2} y={y} width={w} height={h} fill={color} opacity={ui.isOn(p.i) ? undefined : 0.4} data-i={p.i} data-m={p.m} />
-          {c.show !== false && <Text x={0} y={y + h / 2} size={cs} family={family} color={c.color ?? c.labelColor ?? SOFT} text={shorten(p.name, left - 10, cs, family)} title={p.name} />}
-          {shown && <Text {...words(own, { color: own.color ?? (out ? SOFT : contrast(color)) })} x={out ? middle + w / 2 + 8 : end ? middle + w / 2 - 8 : middle} y={y + h / 2} anchor={out ? 'start' : end ? 'end' : 'middle'} text={text} />}
+          {named && <Text x={2} y={at} size={cs} family={family} color={c.color ?? c.labelColor ?? SOFT} text={shorten(p.name, cs / 14 * (area.width * 0.32 + 4.85), cs, family)} title={p.name} />}
+          {shown && <Text {...words(own, { color: own.color ?? (out ? SOFT : contrast(color)) })} x={out ? x : end ? middle + w / 2 - 8 : middle} y={at} anchor={out ? 'start' : end ? 'end' : 'middle'} text={text} />}
         </g>;
       })}
     </svg>);
