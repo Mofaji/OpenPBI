@@ -24,7 +24,7 @@ export function Card({ v, o, data, theme }) {
 // The cards of one visual or of one of its groups, one for every value.
 function Tiles({ cards, width, height, o, raw, data, theme, report, trend }) {
   const own = Object.assign({}, ...(raw.layout ?? []).filter(e => e.id === undefined)), layout = { ...pick(o.layout), ...(!theme.classic && { cellPadding: 8 }), ...own }, outer = layout.paddingUniform ?? 0, refsAt = pick(raw.referenceLabelLayout), right = refsAt.position === 'right' && (raw.referenceLabel ?? []).some(e => e.value !== undefined);
-  const { columns, w, h, style } = arrange(cards.length, layout.orientation ?? 2, layout.columnCount ?? (layout.orientation === 0 ? 5 : cards.length), layout.rowCount ?? 3, layout.cellPadding ?? 0, { width: width - 2 * outer, height: height - 2 * outer }); // outer: the air around all cards, 12 pixels in the themes before Fluent2
+  const { columns, w, h, style } = arrange(cards.length, own.orientation ?? 2, own.columnCount ?? (own.orientation === 0 ? 5 : cards.length), own.rowCount ?? 3, layout.cellPadding ?? 0, { width: width - 2 * outer, height: height - 2 * outer }); // outer: the air around all cards, 12 pixels in the themes before Fluent2
   return (
     <div style={{ width, height, flex: 'none', padding: outer, ...style }}>
       {cards.map(({ c, r, i }, k) => {

@@ -552,6 +552,7 @@ test('cards and buttons stand as in Desktop', () => {
     [2, 1, , , , 1, 2, ''], [2, 1, , 3, , 1, 2, ''], [2, 1, , 1, , 1, 1, 'down'], [2, 0, , , , 2, 1, ''], [2, 0, 5, 1, , 2, 1, ''], [2, 0, 1, 1, , 1, 1, 'down'], [2, 2, 5, 1, , 2, 1, ''],
   ]) assert.deepEqual(stand('CardNew', { orientation, columnCount, rowCount, maxTiles }, n), drawn, `${n} cards, ${[orientation, columnCount, rowCount, maxTiles]}`);
   assert.deepEqual(stand('CardNew', { style: 'Rows' }, 5), [5, 1, ''], 'the style changes nothing');
+  assert.deepEqual(stand('CardNew', { id: 'default', orientation: 1, columnCount: 1, rowCount: 4 }, 4), [4, 1, ''], 'Desktop reads no arrangement from a state');
   // The same for twelve buttons.
   for (const [orientation, columnCount, rowCount, maxTiles, ...drawn] of [
     [, , , , 3, 3, 'down'], [, , , 3, 3, 3, 'down'], [, 4, 1, 3, 4, 1, 'down'], [0, , , , 3, 3, 'down'], [0, , , 5, 3, 3, 'down'], [0, 3, 2, , 3, 2, 'down'],
