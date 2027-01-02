@@ -122,10 +122,16 @@ export const linesIn = (text, room, size, family, bold) => String(text).split('\
   }
   return n + 1;
 }, 0);
+// How many letters of a text fit, with "…" behind them when that are not all. Found by halving: a comment in a row can have thousands.
+export function fitting(text, room, size, family) {
+  if (textWidth(text, size, family) <= room) return text.length;
+  let n = 0;
+  for (let high = text.length; n < high;) { const mid = Math.ceil((n + high) / 2); if (textWidth(text.slice(0, mid) + '…', size, family) <= room) n = mid; else high = mid - 1; }
+  return n;
+}
 export function shorten(text, room, size, family) {
   if (textWidth(text, size, family) <= room) return text;
-  let n = 0; // the most letters that fit, found by halving: a comment in a row can have thousands
-  for (let high = text.length; n < high;) { const mid = Math.ceil((n + high) / 2); if (textWidth(text.slice(0, mid) + '…', size, family) <= room) n = mid; else high = mid - 1; }
+  const n = fitting(text, room, size, family);
   return n ? text.slice(0, n).trimEnd() + '…' : '';
 }
 // Words over at most `max` lines; the last line is shortened.

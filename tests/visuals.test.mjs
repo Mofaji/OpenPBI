@@ -12,10 +12,11 @@ import { branches, day, dayEnd, dayStart, dayText, period, starts, toggle } from
 import { display, fill, font, hues, pick, pictureIn, resource, shorten, takesTurns, wordless, wrap } from '../src/visuals/style.js';
 import { barOf, best, layout, open, remove, resolve, split, start, swap } from '../src/visuals/tree.js';
 
-// The visuals themselves, drawn as text. Without a browser every letter is 10 pixels wide, and only two fonts have the heights that they have in one.
+// The visuals themselves, drawn as text. Without a browser every letter is 10 pixels wide, and only some fonts have the heights that they have in one. "Real" is as wide and as high as Segoe UI.
 register('./jsx.mjs', import.meta.url);
-const HIGH = { DIN: [0.8275, 0.2], Letters: [1.079, 0.251] };
-globalThis.document = { createElement: () => { const context = { measureText(t) { const [, size, family] = /([\d.]+)px "?(\w+)/.exec(this.font) ?? [], [up, down] = HIGH[family] ?? []; return { width: 10 * String(t).length, ...(up && { fontBoundingBoxAscent: up * size, fontBoundingBoxDescent: down * size }) }; } }; return { getContext: () => context }; } };
+const HIGH = { DIN: [0.8275, 0.2], Letters: [1.079, 0.251], Real: [1.079, 0.251] };
+const WIDE = new Map(Object.entries({ 242: 'il', 274: ' ', 313: 'f', 339: 't', 348: 'r', 357: 'J', 424: 's', 462: 'c', 471: 'L', 479: 'v', 484: 'y', 488: 'F', 497: 'k', 509: 'a', 523: 'e', 524: 'T', 531: 'S', 539: '0123456789', 560: 'P', 566: 'hnu', 573: 'B', 586: 'o', 588: 'pb', 589: 'dg', 619: 'C', 645: 'A', 701: 'D', 710: 'H', 723: 'w', 733: '…', 748: 'N', 754: 'O', 861: 'm', 898: 'M', 934: 'W' }).flatMap(([wide, letters]) => [...letters].map(l => [l, wide / 1000])));
+globalThis.document = { createElement: () => { const context = { measureText(t) { const [, size, family] = /([\d.]+)px "?(\w+)/.exec(this.font) ?? [], [up, down] = HIGH[family] ?? []; return { width: family === 'Real' ? [...String(t)].reduce((sum, l) => sum + WIDE.get(l) * size * (/^700/.test(this.font) ? 1.067 : 1), 0) : 10 * String(t).length, ...(up && { fontBoundingBoxAscent: up * size, fontBoundingBoxDescent: down * size }) }; } }; return { getContext: () => context }; } };
 const drawn = Object.assign({}, ...await Promise.all(['Cards', 'Cartesian', 'Parts', 'Slicers', 'Tables', 'Tree'].map(name => import(`../src/visuals/${name}.jsx`)))), look = { dataColors: ['#118DFF', '#12239E'], text: {} };
 const draw = (name, data, { o = {}, v, ui, ...props } = {}) => renderToStaticMarkup(createElement(drawn[name], { v: { id: 'v', o, ...v }, o: fill(o, data), raw: o, data, theme: look, area: { width: 320, height: 300 }, ui: { isOn: () => true, isPicked: () => false, memo: {}, spots: new Map(), tip() {}, menu() {}, ...ui }, ...props }));
 
@@ -542,7 +543,7 @@ test('in small multiples a line can be read against the axis of its row, also ag
 test('the scroll bar below columns is whole', () => {
   const fields = [{ role: 'Category', label: 'Shop', type: 'string' }, { role: 'Y', label: 'Sales' }], rows = Array.from({ length: 200 }, (_, i) => ({ p0: 'S' + i, t0: 'S' + i, p1: 9, t1: '9' }));
   const box = type => /class="scroll" style="([^"]*)"/.exec(draw('Cartesian', { fields, rows }, { v: { type } }))[1];
-  assert.doesNotMatch(box('columnChart'), /clip-path/);
+  assert.match(box('columnChart'), /clip-path:polygon\(0 0, .*100% calc\(100% - 13px\), 100% 100%, 0 100%\)/); // the last 13 pixels are its own
 });
 
 const { Visual, titlesOf } = await import('../src/visuals/Visual.jsx'), classes = { largeTitle: { fontSize: 14, fontFace: 'DIN' }, lightLabel: { fontSize: 10, fontFace: 'Letters' } };
@@ -622,6 +623,55 @@ test('a low or a narrow chart leaves out the same texts as in Desktop', () => {
   assert.deepEqual([210, 209].map(w => columns(w, 300, { position: 'Right' }).split(' legend')[1]), [' beside', ''], 'a legend at the side goes to the top of a narrow chart');
   assert.equal(columns(90, 60, { responsive: false }), 'names values months amounts legend', 'a chart that is not responsive keeps everything');
   assert.deepEqual([upward(30), upward(74), upward(150), upward(300)], [3, 3, 5, 8], 'the axis of values never gets fewer than three steps');
+});
+
+test('the names below a chart stand level, slant or go over several lines as in Desktop', () => {
+  const fields = [{ label: 'Name', role: 'Category', type: 'string' }, { label: 'Amount', role: 'Y', type: 'number', format: '0' }], amounts = [350, 450, 610, 710, 500, 550];
+  const lists = { months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'], two: ['Coffee Maker', 'Desk Lamp', 'Office Chair', 'Paper Tray', 'Standing Desk', 'Water Bottle'], three: ['Black Office Chair', 'Large Standing Desk', 'Small Desk Lamp', 'Red Coffee Maker', 'Blue Water Bottle', 'White Paper Tray'],
+    mixed: ['Notebook', 'Coffee Maker', 'Headphones', 'Desk Lamp', 'Pen', 'Water Bottle'], many: ['A name that has very many words in it', 'Second name with a few more words', 'The third name is somewhat shorter', 'Another long name with nine or ten words here', 'Number five has five words', 'The last of them all'] };
+  const drawn = (theme, type, width, height, list, size, other) => { // other: the size of the values, when it is another one
+    const look = theme === 'new' ? { maxMarginFactor: 50, innerPadding: 50 } : {}, own = { fontFamily: 'Real', showAxisTitle: false };
+    const html = draw('Cartesian', { fields, rows: lists[list].map((p0, i) => ({ p0, t0: p0, o0: i, p1: amounts[i], t1: String(amounts[i]) })) }, { area: { width, height }, v: { type }, o: { general: [{ responsive: true }], categoryAxis: [{ ...own, ...look, fontSize: size }], valueAxis: [{ ...own, fontSize: other ?? size }], legend: [{ show: false }] } });
+    const lines = Math.max(...[...html.matchAll(/<g style="pointer-events:none">((?:<text.*?<\/text>)+)/g)].map(m => m[1].split('<text').length - 1)), bars = [...html.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"[^>]*data-i/g)].map(m => m.slice(1).map(Number));
+    return [html.includes('rotate(-35') ? 'slanted' : lines > 1 ? lines + ' lines' : 'level', ...(bars.length ? [bars[0][1] + bars[0][2], Math.min(...bars.map(b => b[0])), Math.min(...bars.map(b => b[1]))] : [])];
+  };
+  const wrong = [], check = (seen, ...chart) => { const [way, foot, left, top] = drawn(...chart), [asked, foot_, left_, top_] = seen; if (way !== asked || Math.abs((top_ ?? top) - top) > 1 || Math.abs((foot_ ?? foot) - foot) > 1.5 || Math.abs((left_ ?? left) - left) > 2) wrong.push(`${chart.join(' ')}: ${way} ${foot?.toFixed(1)} ${left?.toFixed(1)} ${top?.toFixed(1)}, in Desktop ${seen.join(' ')}`); };
+  // What Desktop shows: the way, the foot of the columns, the left of the first one, the top of the highest. Under the newest theme, and under an older one.
+  for (const type of ['columnChart', 'lineChart']) for (const theme of ['new', 'old']) {
+    for (const [width, way] of [[190, 'slanted'], [210, 'slanted'], [220, 'level'], [290, 'level']]) check([way], theme, type, width, 200, 'months', 9);
+    for (const [width, way] of [[200, 'slanted'], [240, 'slanted'], ...(theme === 'new' ? [[280, 'slanted']] : []), [320, '2 lines'], [400, '2 lines'], [480, '2 lines']]) check([way], theme, type, width, 240, 'two', theme === 'new' && width >= 240 ? 10.5 : 9);
+  }
+  for (const height of [120, 160, 200]) check(['slanted', height - 74, 58.8], 'new', 'columnChart', 262, height, 'two', 9); // Desktop: 260, where the letters here are a little wider than in a browser
+  for (const [width, height, list, size, ...seen] of [[200, 200, 'months', 9, 'slanted', 158, 40.8], [220, 200, 'months', 9, 'level', 175, 42], [200, 240, 'two', 9, 'slanted', 166, 54.8], [240, 240, 'two', 10.5, 'slanted', 156, 57.4, 25.5], [280, 240, 'two', 10.5, 'slanted', 156, 59.9], [320, 240, 'two', 10.5, '2 lines', 188, 51.2], [480, 240, 'two', 10.5, '2 lines', 188, 61.4],
+    [240, 240, 'mixed', 10.5, 'slanted', 159, 57.4, 27.6], [360, 240, 'mixed', 10.5, 'slanted', 159, 65], [400, 240, 'mixed', 10.5, 'slanted', 159, 63.8], [480, 240, 'mixed', 10.5, 'slanted', 159, 61.4], [300, 250, 'many', 10.5, '6 lines', 122], [500, 250, 'many', 10.5, '6 lines', 122], [600, 250, 'many', 10.5, '5 lines', 141], [700, 250, 'many', 10.5, '4 lines', 160],
+    [480, 120, 'many', 9, '3 lines', 58], [480, 160, 'many', 9, '5 lines', 66], [480, 300, 'many', 10.5, '7 lines', 153], [250, 200, 'three', 9, 'slanted', 106], [250, 300, 'three', 10.5, 'slanted', 193]]) check(seen, 'new', 'columnChart', width, height, list, size);
+  for (const [size, ...seen] of [[11, 'level', 271, 44], [12, 'slanted', 250, 44], [14, 'slanted', 243, 44], [16, 'slanted', 238, 46.8], [18, 'slanted', 231, 52.4], [20, 'slanted', 225, 58]]) check(seen, 'new', 'columnChart', 250, 300, 'months', size, 9);
+  for (const [width, height, list, ...seen] of [[200, 240, 'two', 'slanted', 166, 54.3], [240, 240, 'two', 'slanted', 166, 56.8], [320, 240, 'two', '2 lines', 194, 47.5], [200, 240, 'mixed', 'slanted', 169, 54.3], [280, 240, 'mixed', 'slanted', 169, 51.8], [400, 240, 'mixed', 'slanted', 169, 52.3],
+    [300, 250, 'many', 'slanted', 173], [400, 250, 'many', '3 lines', 188], [480, 120, 'many', 'level', 90], [480, 160, 'many', '2 lines', 114], [480, 500, 'many', '5 lines', 405.9], [260, 120, 'two', 'slanted', 76], [260, 200, 'two', 'slanted', 136], [260, 400, 'two', 'slanted', 326], [250, 200, 'three', 'slanted', 136], [250, 400, 'three', 'slanted', 306]]) check(seen, 'old', 'columnChart', width, height, list, 9);
+  assert.deepEqual(wrong, []);
+});
+
+test('a value axis is rounded twice: before and after the names below it have their room', () => {
+  const fields = [{ label: 'Name', role: 'Category', type: 'string' }, { label: 'Amount', role: 'Y', type: 'number', format: '0' }], lists = { two: ['Coffee Maker', 'Desk Lamp', 'Office Chair', 'Paper Tray', 'Standing Desk', 'Water Bottle'], months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'] }, own = { fontFamily: 'Real', showAxisTitle: false };
+  const values = (type, width, height, list, size) => [...draw('Cartesian', { fields, rows: lists[list].map((p0, i) => ({ p0, t0: p0, o0: i, p1: [350, 450, 610, 710, 500, 550][i], t1: 'x' })) }, { area: { width, height }, v: { type }, o: { categoryAxis: [{ ...own, fontSize: size, maxMarginFactor: 50, innerPadding: 50 }], valueAxis: [{ ...own, fontSize: size }], legend: [{ show: false }] } }).matchAll(/>(\d+)<\/text>/g)].map(m => +m[1]);
+  // As in Desktop: a line in a chart 240 high, where the slanted names leave less than 150 pixels, begins at 200; with more room it begins at 300.
+  assert.deepEqual([values('lineChart', 240, 240, 'two', 10.5), values('lineChart', 190, 200, 'months', 9), values('columnChart', 190, 200, 'months', 9), values('columnChart', 240, 240, 'two', 10.5)], [[200, 400, 600, 800], [400, 600, 800], [0, 200, 400, 600, 800], [0, 500]]);
+});
+
+test('columns that scroll are in view as a whole or not at all', () => {
+  const fields = [{ label: 'Name', role: 'Category', type: 'string' }, { label: 'Amount', role: 'Y', type: 'number', format: '0' }], rows = Array.from({ length: 9 }, (_, i) => ({ p0: 'N' + i, t0: 'N' + i, p1: 100 + i, t1: String(100 + i) }));
+  for (const [look, hidden] of [[{}, true], [{ innerPadding: 50 }, false]]) { // an older theme leaves more room beside the first column than between two columns
+    const html = draw('Cartesian', { fields, rows }, { area: { width: 150, height: 200 }, v: { type: 'columnChart' }, o: { categoryAxis: [look], legend: [{ show: false }] } });
+    const seen = +/class="scroll" style="width:([\d.]+)px/.exec(html)[1], strip = +(/clip-path:polygon\(0 0, ?calc\(100% - ([\d.]+)px\) 0/.exec(html)?.[1] ?? 0), from = +/class="scroll"[^]*?viewBox="([\d.]+) 0/.exec(html)[1];
+    const bars = [...html.matchAll(/<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="[\d.]+"[^>]*data-i/g)].map(m => [+m[1] - from, +m[1] + +m[2] - from]), end = seen - strip;
+    assert.equal(strip > 0, hidden); assert.deepEqual(bars.filter(([a, b]) => a < end - 0.01 && b > end + 0.01), [], `the view ends at ${end}`); assert.ok(bars.filter(([, b]) => b <= end + 0.01).length >= 4);
+  }
+});
+
+test('a bar chart keeps half of its last value free at the right, also when the axis goes on behind that value', () => {
+  const fields = [{ label: 'Name', role: 'Category', type: 'string' }, { label: 'Amount', role: 'Y', type: 'number', format: '0' }], rows = [['Coffee Maker', 350], ['Desk Lamp', 450], ['Office Chair', 610], ['Paper Tray', 710], ['Standing Desk', 500], ['Water Bottle', 550]].map(([p0, p1]) => ({ p0, t0: p0, p1, t1: String(p1) })), own = { fontFamily: 'Real', fontSize: 9, showAxisTitle: false };
+  const end = width => { const html = draw('Cartesian', { fields, rows }, { area: { width, height: 210 }, v: { type: 'barChart' }, o: { categoryAxis: [{ ...own, innerPadding: 50, maxMarginFactor: 50 }], valueAxis: [own], legend: [{ show: false }] } }); return [/>500</.test(html) && !/>600</.test(html), ...[...html.matchAll(/<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="[\d.]+"[^>]*data-i/g)].map(m => +m[1] + +m[2])]; };
+  for (const [width, seen] of [[200, 178.9], [250, 223.2], [300, 267.6]]) { const [ends, ...bars] = end(width); assert.ok(ends, 'the axis shows 0 and 500 only'); assert.ok(Math.abs(Math.max(...bars) - seen) < 1.5, `${width} wide: the longest bar ends at ${Math.max(...bars)}, in Desktop at ${seen}`); }
 });
 
 test('small multiples fill their visual, and when it is too low the scroll bar covers nothing', () => {

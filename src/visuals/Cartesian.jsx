@@ -5,7 +5,7 @@ import { scaleLinear, scaleLog, scaleUtc, scaleSqrt } from 'd3-scale';
 import { area as areaShape, curveLinear, curveMonotoneX, curveStep, curveStepAfter, curveStepBefore, line as lineShape, symbol, symbolCircle, symbolCross, symbolDiamond2, symbolSquare, symbolTriangle } from 'd3-shape';
 import { Legend, legendRoom } from './Legend.jsx';
 import { airOf, apart, dateTicks, forecastOf, isLow, niceRange, placeLabel, sideward, statistic, telling, ticksIn, trendOf, unitOf, upward } from './axis.js';
-import { alpha, DASH, decimals, display, fill, font, hues, INK, limited, lineHeight, pick, pt, resource, shorten, SOFT, textHeight, textWidth, wrap } from './style.js';
+import { alpha, DASH, decimals, display, fill, fitting, font, hues, INK, limited, lineHeight, pick, pt, resource, shorten, SOFT, textHeight, textWidth, wrap } from './style.js';
 
 const SIN = Math.sin(35 * Math.PI / 180), COS = Math.cos(35 * Math.PI / 180); // the slope of labels that do not fit
 const NUMBER = new Set(['int64', 'double', 'decimal', 'dateTime']);
@@ -111,7 +111,7 @@ function Plot(props) {
   const strip = (where, room = side?.[where], from = where === 'left' ? 0 : width - side?.right, style) => room > 0 && <svg width={room} height={height} viewBox={`${from} 0 ${room} ${height}`} aria-hidden style={{ display: 'block', flex: 'none', ...style }}>{chart.texts.filter(t => t.side === where).map((t, i) => <Text key={i} {...t} />)}</svg>;
   return (
     <Legend {...legend} o={o} area={area} theme={theme}>
-      <div style={{ position: 'relative', width: legend.width, height: legend.height, ...(side && { display: 'flex' }) }}>{strip('left')}<div className={whole > seen || height > chart.tall ? 'scroll' : ''} style={{ width: seen, height: chart.tall - foot, clipPath: chart.hide ? `inset(0 0 ${chart.hide}px 0)` : undefined }}>
+      <div style={{ position: 'relative', width: legend.width, height: legend.height, ...(side && { display: 'flex' }) }}>{strip('left')}<div className={whole > seen || height > chart.tall ? 'scroll' : ''} style={{ width: seen, height: chart.tall - foot, clipPath: chart.hide }}>
         <svg width={whole} height={height - foot} viewBox={side ? `${side.left} 0 ${whole} ${height - foot}` : undefined} aria-hidden style={{ display: 'block', overflow: side ? 'hidden' : 'visible' }}>
           <defs><clipPath id={'c' + id}><rect x={plot.left} y={plot.top} width={Math.max(0, plot.width)} height={Math.max(0, plot.height)} /></clipPath></defs>
           {chart.image && <image href={chart.image.url} x={plot.left} y={plot.top} width={Math.max(0, plot.width)} height={Math.max(0, plot.height)} preserveAspectRatio={chart.image.fit === 'Fill' ? 'xMidYMid slice' : chart.image.fit === 'Fit' ? 'none' : 'xMinYMin'} opacity={1 - (chart.image.transparency ?? 0) / 100} />}
@@ -161,11 +161,11 @@ const Scale = ({ y, low, middle, high, colors, size, family, color }) => <div st
 
 // boxed: a background as combo charts have it, with more air beside the text.
 export function Text({ x, y, text, lines, parts, size, family, color, anchor = 'start', bold, italic, turn, background, boxed, title }) {
-  const all = lines ?? [parts ? parts.map(p => p.text).join('  ') : text], plain = l => l?.text ?? l, w = background && Math.max(...all.map(l => textWidth(plain(l), size, family)));
+  const all = lines ?? [parts ? parts.map(p => p.text).join('  ') : text], high = lines && textHeight(size, family), plain = l => l?.text ?? l, w = background && Math.max(...all.map(l => textWidth(plain(l), size, family)));
   return (
     <g style={{ pointerEvents: 'none' }} transform={turn ? `rotate(${turn} ${x} ${y})` : undefined}>
-      {background && <rect x={x - (anchor === 'middle' ? w / 2 : anchor === 'end' ? w : 0) - (boxed ? 8 : 4)} y={y - size * 0.5 * lineHeight - 1} width={w + (boxed ? 16 : 8)} height={size * lineHeight * all.length + 2} rx="2" fill={background} />}
-      {all.map((l, i) => <text key={i} x={x} y={y + size * 0.35 + i * size * lineHeight} fontSize={l?.size ?? size} fontFamily={family} fill={l?.color ?? color} textAnchor={anchor} fontWeight={((typeof l === 'object' ? l?.bold : undefined) ?? bold) ? 700 : undefined} fontStyle={italic ? 'italic' : undefined}>
+      {background && <rect x={x - (anchor === 'middle' ? w / 2 : anchor === 'end' ? w : 0) - (boxed ? 8 : 4)} y={y - size * 0.5 * lineHeight - 1} width={w + (boxed ? 16 : 8)} height={(high ?? size * lineHeight) * all.length + 2} rx="2" fill={background} />}
+      {all.map((l, i) => <text key={i} x={x} y={y + size * 0.35 + (i && i * high)} fontSize={l?.size ?? size} fontFamily={family} fill={l?.color ?? color} textAnchor={anchor} fontWeight={((typeof l === 'object' ? l?.bold : undefined) ?? bold) ? 700 : undefined} fontStyle={italic ? 'italic' : undefined}>
         {parts ? parts.map((p, k) => <tspan key={k} dx={k ? p.gap ?? 10 : undefined} fontSize={p.size ?? size} fontFamily={p.family} fill={p.color ?? color} fontWeight={(p.bold ?? bold) ? 700 : undefined}>{p.text}</tspan>) : plain(l)}</text>)}
       {title && <title>{title}</title>}
     </g>);
@@ -379,24 +379,25 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   const catTitleRoom = title(cat, catTitle), valTitleRoom = title(val, valTitle);
   const right = val.position === 'Right' || val.switchAxisPosition === true;
   // The value axis ends at a round value, also when it is not shown.
-  const round = most => {
+  const round = (most, from = extent) => {
     const steps = !combo || secondary ? most : val.secShow === undefined ? Math.max(3, most) : showVal ? most : 10; // measured: columns and lines on one axis get finer steps
     if (log || percent || val.start !== undefined && val.end !== undefined) return;
     if (hasBars && !combo && scalar && (cat.start ?? cat.end) !== undefined) return; // measured: a year range set by hand keeps the highest bar as the end
-    const [a, b] = niceRange(extent, steps);
+    const [a, b] = niceRange(from, steps);
     if (val.start === undefined) valueAxis[0] = a;
     if (val.end === undefined) valueAxis[1] = b;
   };
   const [lowest, highest] = extent;
-  const second = tall => { const ticks = ticksIn(secondAxis, upward(tall)); return { ticks, say: axisText(ticks, { format: fields[secondLines[0].m]?.format, units: sec.secLabelDisplayUnits ?? 0, precision: sec.secLabelPrecision }) }; };
+  const climb = () => upward(height - plot.bottom - (cell ? plot.top : 8)); // how many steps the values have: as many as if the plot began at its highest place
+  const second = () => { const ticks = ticksIn(secondAxis, climb()); return { ticks, say: axisText(ticks, { format: fields[secondLines[0].m]?.format, units: sec.secLabelDisplayUnits ?? 0, precision: sec.secLabelPrecision }) }; };
   const showSec = secondary && (combo || sec.show !== false) && !hides(false, 0, 100), secSize = pt(sec.secFontSize ?? val.fontSize ?? 9), secTitle = sec.secShowAxisTitle === true && !hides(false, 0, 210) && (sec.secTitleText ?? labelOf([...new Set(secondLines.map(s => s.m))])), secTitleSize = pt(sec.secTitleFontSize ?? 9);
   const airy = scatter && pick(o.bubbles).preventOverflow === true; // the axes grow until no bubble is cut off
   let foot = 0, side, limit, fixed_, angle = 35; // fixed_: the thickness of bars that scroll
   const yScale = (log ? scaleLog() : scaleLinear()).domain(valueAxis);
   const named_ = s => pick(raw.seriesLabels, undefined, { col: s.m, row: s.sample, data });
   let turned = false, wrapped = null;
-  const roomy = area.height >= (theme.classic ? 185 : 200); // measured: a chart lower than this has less air around slanted labels
-  // The last value of an axis along the bottom needs room for half of its text.
+  const catHigh = textHeight(catSize, catFont), most = area.height * (cat.maxMarginFactor ?? 25) / 100; // most: how much of the height the names below may take
+  // The last value of an axis along the bottom needs room for half of its text, as far as that reaches over the end.
   const overhang = (ticks, say, size, family, [a, b], length) => { const t = ticks.at(-1); return t === undefined ? 0 : Math.max(0, textWidth(say(t), size, family) / 2 - (b - t) / (b - a || 1) * length); };
   if (flat) {
     limit = Math.max(20, width * (cat.maxMarginFactor ?? 25) / 100 - 10);
@@ -417,26 +418,26 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
     if (showVal && !cell) {
       const steps = ticksOf(yScale, sideward(width - plot.left), log), say = axisText(steps, yUnits, log);
       if (!showCat && steps.length) plot.left = Math.max(plot.left, textWidth(say(steps[0]), valSize, valFont) / 2 - (steps[0] - valueAxis[0]) / (valueAxis[1] - valueAxis[0] || 1) * width); // half of the first value, when no names stand there
-      plot.right = overhang(steps, say, valSize, valFont, valueAxis, width - plot.left);
+      plot.right = steps.length ? textWidth(say(steps.at(-1)), valSize, valFont) / 2 : 0; // half of the last value, wherever it stands
     }
   } else {
-    const levelRoom = levels ? (categories.length - 1) * (catSize * lineHeight + 4) : 0, full = height, basic = textHeight(catSize, catFont) + 9 + catTitleRoom + levelRoom, half = Math.max(9, Math.ceil(textHeight(valSize, valFont) / 2) + 1); // half: of the highest and of the lowest value
+    const sideTitle = showVal && !right ? valTitleRoom : 0, levelRoom = levels ? (categories.length - 1) * (catSize * lineHeight + 4) : 0, full = height, basic = catHigh + 9 + catTitleRoom + levelRoom, half = Math.max(9, Math.ceil(textHeight(valSize, valFont) / 2) + 1); // half: of the highest and of the lowest value
 
     if (showCat) plot.bottom = basic; else if (showVal && !cell) plot.bottom = half;
     let scrolls = false;
     // The width of the value labels and the height of the category labels depend on each other.
     for (let pass = 0; pass < 2; pass++) {
       const tall = height - plot.top - plot.bottom;
-      round(upward(tall)); yScale.domain(valueAxis);
-      if (secondary) [secondAxis[0], secondAxis[1]] = domain(lineValues, sec.secStart, sec.secEnd, { steps: upward(tall) });
+      round(climb(), pass ? [...valueAxis] : extent); yScale.domain(valueAxis); // as Desktop does it: what is rounded once is rounded again, with the steps for the room that the names leave
+      if (secondary) [secondAxis[0], secondAxis[1]] = domain(pass ? [...secondAxis] : lineValues, sec.secStart, sec.secEnd, { steps: climb() });
       plot.left = plot.right = 0;
       if (showVal) {
-        const steps = ticksOf(yScale, upward(tall), log);
+        const steps = ticksOf(yScale, climb(), log);
         if (!cell && steps.length) plot.top = Math.max(9, half - (log ? 0 : (valueAxis[1] - steps.at(-1)) / (valueAxis[1] - valueAxis[0] || 1) * tall));
         const wide = Math.max(...steps.map(axisText(steps, yUnits, log)).map(t => textWidth(t, valSize, valFont)), 0) + 11 + valTitleRoom;
         if (right) plot.right = wide; else plot.left = wide;
       }
-      if (showSec) { const { ticks, say } = second(tall); plot.right = Math.max(...ticks.map(t => textWidth(say(t), secSize, valFont)), 0) + 11 + (secTitle ? secTitleSize * lineHeight + 4 : 0); }
+      if (showSec) { const { ticks, say } = second(); plot.right = Math.max(...ticks.map(t => textWidth(say(t), secSize, valFont)), 0) + 11 + (secTitle ? secTitleSize * lineHeight + 4 : 0); }
       const label = pick(o.seriesLabels);
       if (!scatter && !cell) plot.right += Math.min(width * 0.3, Math.max(0, ...lineSeries.filter(s => named_(s).show === true).map(s => textWidth(s.name, pt(label.textSize ?? label.fontSize ?? 9), font(label.fontFamily)) + (label.enableBackground ? 21.5 : 20))));
       if (cell?.last !== undefined) { plot.left = cell.left + cell.pad; plot.right = cell.pad / 2; }
@@ -448,20 +449,23 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
       height = full - (scrolls ? 13 : 0); // the scroll bar
       if (cell?.last !== undefined) { plot.bottom = Math.max(1, cell.bottom + below - (scrolls ? 13 : 0)); if (scrolls) { turned = true; angle = 90; } }
       if (!showCat) continue;
-      // Labels that do not fit next to each other go over several lines, or turn when even one word is too long.
-      const first = outer + (points ? 0 : (slots - count + 1 - inner) / 2), widths = names.map(n => textWidth(n, catSize, catFont)), stepNow = () => (width - plot.left - plot.right) / long(scrolls ? fits(view_) : slots), room_ = () => stepNow() * (points ? 0.925 * (count - 1) / count : 0.94) - (points ? 1 : 2); // fitted to measurements: how much of its step a label may fill
+      // Names that do not fit next to each other slant, or go over several lines when most of them show as many letters that way. The numbers here are measured in Desktop, the rule is the one of Microsoft's public axis code.
+      const first = outer + (points ? 0 : (slots - count + 1 - inner) / 2), widths = names.map(n => textWidth(n, catSize, catFont)), stepNow = () => (width - plot.left - plot.right) / long(scrolls ? fits(view_) : slots), room_ = () => 0.9 * (width - plot.left - plot.right) / slots - 4.4;
       if (!cell?.last && cell?.last !== undefined) continue;
       turned = false; wrapped = null; if (cell?.last === undefined) plot.bottom = basic;
       if (!widths.some(w => w > (scrolls ? stepNow() - 5 : room_()))) continue;
-      if (scrolls) { turned = true; angle = 90; if (cell?.last === undefined) plot.bottom = Math.min(full * (cat.maxMarginFactor ?? 25) / 100, Math.max(...widths)) + 13 + catTitleRoom + levelRoom; continue; }
-      const beside = plot.left;
-      plot.left = Math.max(plot.left, (points ? stepNow() * 0.8 : room_()) - stepNow() * first);
-      const free = room_();
-      if (Math.max(0, ...names.flatMap(n => n.split(/\s+/)).map(n => textWidth(n, catSize, catFont))) <= free + (points ? 0 : 1)) { wrapped = names.map(n => wrap(n, free, catSize, catFont)); if (!cell?.last) plot.bottom = Math.max(...wrapped.map(l => l.length)) * catSize * lineHeight + 13.5 + catTitleRoom + levelRoom; }
-      else { // the whole of every text fits beside the chart; below it only a part of the height is free for them
-        turned = true;
-        plot.left = Math.max(beside, Math.min(width / 4, Math.max(...widths.map((w, i) => { const at = (i + first) / long(slots); return at < 1 ? (w * COS + (roomy ? 12.8 : 2.2) - at * (width - plot.right)) / (1 - at) : 0; }))));
-        if (!cell?.last) plot.bottom = Math.min(height * (cat.maxMarginFactor ?? 25) / 100, Math.max(...names.map(n => textWidth(n, catSize, catFont, true))) * SIN) + catSize + (roomy ? 14 : 3.5) + catTitleRoom + levelRoom;
+      if (scrolls) { turned = true; angle = 90; if (cell?.last === undefined) plot.bottom = Math.min(most, Math.max(...names.map(n => textWidth(n, catSize, catFont, true)))) + 9.2 + catTitleRoom + levelRoom; continue; }
+      const free = room_(), lines = names.map(n => wrap(n, free, catSize, catFont, Math.max(1, Math.floor(most / catHigh)))), letters = list => list.join(' ').replaceAll('…', '').length;
+      const slanted = i => fitting(names[i], Math.min((plot.left + (i + first) * stepNow() - 10) / COS, most / SIN), catSize, catFont);
+      turned = names.some((n, i) => widths[i] > free && !/\s/.test(n)) || lines.filter((l, i) => letters(l) >= slanted(i)).length < Math.floor(count / 2);
+      if (turned) {
+        const over = Math.max(...widths.map((w, i) => { const at = (i + first) / long(slots); return at < 1 ? (sideTitle + 14.6 + w * COS + catHigh * SIN - at * (width - plot.right)) / (1 - at) : 0; })); // no name reaches over the left edge, but the values give way by 45 pixels at the most
+        plot.left = Math.max(plot.left, Math.min(sideTitle + 45, over));
+        if (!cell?.last) plot.bottom = Math.min(most + 14, Math.max(...names.map(n => textWidth(n, catSize, catFont, true))) * SIN + catHigh * COS + 14.5) + catTitleRoom + levelRoom;
+      } else {
+        wrapped = lines;
+        if (points) { const half = (width - plot.left - plot.right) / slots * 0.45; plot.left = Math.max(plot.left, sideTitle + 10 + Math.min(35, half)); plot.right = Math.max(plot.right, half + 1 - outer * stepNow()); } // the first and the last name have their whole room
+        if (!cell?.last) plot.bottom = Math.max(...lines.map(l => l.length)) * catHigh + 14 + catTitleRoom + levelRoom;
       }
     }
     if (scrolls) { // the value axes stay in place, whole columns are in view
@@ -481,7 +485,7 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   const labels = pick(raw.labels?.map(e => e), undefined, { data }), totals = pick(o.totals);
   const stackTotals = stacks && !percent && !waterfall && totals.show === true;
   // The labels have the unit of their axis, K or M, also when that axis is not shown.
-  const ticksNow = () => ticksOf(yScale, flat ? sideward(width - plot.left - plot.right) : upward(height - plot.top - plot.bottom), log), firstUnit = log ? { unit: 1 } : unitOf(ticksNow()), secondUnit = secondary ? unitOf(second(height - plot.top - plot.bottom).ticks) : firstUnit;
+  const ticksNow = () => ticksOf(yScale, flat ? sideward(width - plot.left - plot.right) : climb(), log), firstUnit = log ? { unit: 1 } : unitOf(ticksNow()), secondUnit = secondary ? unitOf(second().ticks) : firstUnit;
   const label_ = (value, l, format, { unit, fine }) => display(value, { format, units: l.labelDisplayUnits || unit, precision: l.labelPrecision ?? (l.labelDisplayUnits || /%/.test(format ?? '') ? undefined : fine) });
   const labelText = (l, value, r, m, more = {}) => {
     const own = r?.['f' + m], units = l.labelDisplayUnits ?? (own ? 1 : 0); // a format that a measure gives itself is used as it is, unless the report sets a unit
@@ -542,7 +546,9 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
     sliders.value && (flat ? { of: 'value', x: plot.left, y: height0() - 6.5, length: plot.width } : { of: 'value', x: 8, y: plot.top, length: plot.height, upright: true }),
     sliders.category && (flat ? { of: 'category', x: 8, y: plot.top, length: room.height - plot.top - plot.bottom, upright: true } : { of: 'category', x: plot.left + pad, y: height0() - 6.5 - (graded && !onTop ? 42 : 0), length: (side ? room.width - side.left - side.right : plot.width) - 2 * pad }),
   ].filter(Boolean);
-  const chart = { extent, spans, second: lineValues, categories: groups.map(g => g[0].r), side, slide, tall, hulls: [], width, height, foot, hide: fixed_ && flat ? step * 0.25 : 0, plot, legend: { ...room, items, title: title_, show: showLegend }, grid: [], bars: [], areas: [], lines: [], points: [], errors: [], texts: [], references: [], cut: scatter && pick(o.bubbles).preventOverflow !== true, clip: scalar || scatter || log || val.start !== undefined || val.end !== undefined || !!view.value };
+  // Bars that scroll are in view as a whole: where an edge would show a part of the next one it shows nothing. 13: the scroll bar.
+  const part = fixed_ && !flat && hasBars ? Math.max(0, outer - inner) * step : 0, hide = fixed_ && flat ? `inset(0 0 ${step * 0.25}px 0)` : part > 0 ? `polygon(0 0, calc(100% - ${part}px) 0, calc(100% - ${part}px) calc(100% - 13px), 100% calc(100% - 13px), 100% 100%, 0 100%)` : undefined;
+  const chart = { extent, spans, second: lineValues, categories: groups.map(g => g[0].r), side, slide, tall, hulls: [], width, height, foot, hide, plot, legend: { ...room, items, title: title_, show: showLegend }, grid: [], bars: [], areas: [], lines: [], points: [], errors: [], texts: [], references: [], cut: scatter && pick(o.bubbles).preventOverflow !== true, clip: scalar || scatter || log || val.start !== undefined || val.end !== undefined || !!view.value };
   if (graded) { const size = pt(l_.fontSize ?? 9), format = scale_.format ?? fields[measures[0]]?.format, say = n => display(n, { format, units: unitOf([0, graded.high / 5, graded.high]).unit, precision: /%/.test(format ?? '') ? undefined : 2 }); chart.scale = { y: onTop ? 0 : room.height - (scale_.$scale.length > 2 ? 39 : 24), low: say(graded.low), middle: scale_.$scale.length > 2 && say(scale_.$scale[1].at ?? (graded.low + graded.high) / 2), high: say(graded.high), colors: scale_.$scale.map(s => s.color), size, family: font(l_.fontFamily), color: l_.labelColor ?? SOFT }; }
   const box = (from, to, at, w) => { const [a, b] = [yScale(from), yScale(to)].sort((x, y) => x - y); const long = from === to ? 0 : waterfall ? b - a : Math.max(1, b - a), start = b - a < 1 && (flat ? to < from : to >= from) ? b - long : a; // a value too small to see is still one pixel
     return flat ? { x: start, y: at, width: long, height: w } : { x: at, y: start, width: w, height: long }; };
@@ -784,13 +790,13 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
   const valText = { size: valSize, family: valFont, color: val.labelColor ?? SOFT, bold: val.bold, italic: val.italic }, catText = { size: catSize, family: catFont, color: cat.labelColor ?? SOFT, bold: cat.bold, italic: cat.italic };
   // In a grid of small multiples only the outer charts write down the axes.
   const placed = cell?.last !== undefined, edge = placed ? cell.end : endX, tellVal = showVal && (!placed || (flat ? cell.last : cell.first)), tellCat = showCat && (!placed || (flat ? cell.first : cell.last)), zoomed = sliders.value && !flat ? 15.5 : 0;
-  const valueTicks = flat ? ticksOf(yScale, sideward(plot.width), log) : ticksOf(yScale, upward(plot.height), log), sayValue = axisText(valueTicks, yUnits, log);
+  const valueTicks = flat ? ticksOf(yScale, sideward(plot.width), log) : ticksOf(yScale, climb(), log), sayValue = axisText(valueTicks, yUnits, log);
   if (showVal) for (const t of valueTicks) {
     gridline(val, yScale(t), flat);
     if (tellVal) chart.texts.push(flat ? { ...valText, x: yScale(t), y: startY + 7 + valSize * 0.4, anchor: 'middle', text: sayValue(t), foot: true } : { ...valText, x: right ? edge + 10 : placed ? cell.left - 10 : plot.left - 10, y: yScale(t), anchor: right ? 'start' : 'end', text: sayValue(t), side: right ? 'right' : 'left' });
   }
   if (showSec) {
-    const { ticks, say } = second(plot.height), look = { ...valText, size: secSize, color: sec.secLabelColor ?? SOFT, side: 'right' };
+    const { ticks, say } = second(), look = { ...valText, size: secSize, color: sec.secLabelColor ?? SOFT, side: 'right' };
     for (const t of ticks) chart.texts.push({ ...look, x: edge + 10, y: y2Scale(t), text: say(t) });
     if (secTitle) chart.texts.push({ text: secTitle, size: secTitleSize, family: font(sec.secTitleFontFamily), color: sec.secTitleColor ?? INK, bold: sec.secTitleBold, italic: sec.secTitleItalic, anchor: 'middle', turn: -90, x: edge + 10 + Math.max(0, ...ticks.map(t => textWidth(say(t), secSize, valFont))) + 6 + secTitleSize / 2, y: plot.top + plot.height / 2, side: 'right' });
   }
@@ -814,7 +820,7 @@ function build({ v, o, raw, data, theme, area, report, cell, far }, view = {}) {
       const at = centre(n);
       if (flat) { const text = textWidth(name, catSize, catFont) > limit + 2.5 ? shorten(name, limit, catSize, catFont) : name; chart.texts.push({ ...catText, x: (placed ? cell.left : plot.left) - 9, y: at, anchor: 'end', text, of: groups[n], title: text !== name ? name : undefined }); return; }
       if (turned && angle === 90) { chart.texts.push({ ...catText, x: at, y: startY + 7 + (below ?? 0) / 2, anchor: 'end', turn: -90, text: shorten(name, Math.max(20, plot.bottom - 10 - catTitleRoom - (levels ? (categories.length - 1) * (catSize * lineHeight + 1) : 0)), catSize, catFont), of: groups[n], title: name }); return; }
-      if (turned) { if (at - last < catSize * 1.1) return; last = at; const [x, y] = [at + (3 + catSize * 0.05) * SIN - catSize * COS / 2 - (roomy ? 5.5 : 0.8), startY + catSize * SIN / 2 + (3 + catSize * 0.05) * COS + (roomy ? 2.1 : 0)]; chart.texts.push({ ...catText, x, y, anchor: 'end', turn: -35, text: shorten(name, Math.min((plot.bottom - catSize - (roomy ? 14 : 3.5) - catTitleRoom - (levels ? (categories.length - 1) * (catSize * lineHeight + 1) : 0)) / SIN + 0.5, (x - 1.5) / COS), catSize, catFont), of: groups[n], title: name }); return; }
+      if (turned) { if (at - last < catSize * 1.1) return; last = at; const [x, y] = [at + (3 + catSize * 0.05) * SIN - catSize * COS / 2 - 5.5, startY + catSize * SIN / 2 + (3 + catSize * 0.05) * COS + 2.1]; chart.texts.push({ ...catText, x, y, anchor: 'end', turn: -35, text: shorten(name, Math.min((plot.bottom - 14 - catTitleRoom - (levels ? (categories.length - 1) * (catSize * lineHeight + 1) : 0)) / SIN + 0.5, (x - 1.5) / COS), catSize, catFont), of: groups[n], title: name }); return; }
       chart.texts.push({ ...catText, x: at, y: startY + (wrapped ? 13.5 + catSize / 2 : 7 + catSize * 0.4), anchor: 'middle', of: groups[n], ...(wrapped ? { lines: wrapped[n] } : { text: name }) });
     });
   }
