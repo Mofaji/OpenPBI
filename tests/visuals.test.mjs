@@ -903,3 +903,22 @@ test('a funnel has its bars, lines and texts where Desktop has them', () => {
   for (const [labels, ...seen] of [[{ funnelLabelStyle: 'Percent of first' }, '350', '128.57%', '157.14%'], [{ funnelLabelStyle: 'Percent of previous' }, '350', '128.57%', '110%'], [{ funnelLabelStyle: 'Percent of first', percentageLabelPrecision: 0 }, '350', '129%', '157%'], [{ funnelLabelStyle: 'Data, percent of first', percentageLabelPrecision: 1 }, '350', '450 (128.6%)', '550 (157.1%)'], [{ funnelLabelStyle: 'Data, percent of previous' }, '350', '450 (128.57%)', '550 (110%)']]) assert.deepEqual(said(labels), seen, JSON.stringify(labels));
   assert.deepEqual(wrong, []);
 });
+
+// Measured in cards of Desktop that are 100 to 400 pixels high, under two base themes.
+test('the small line of a new card has the axis of Desktop', () => {
+  const card = (height, values, line) => {
+    const html = draw('CardNew', { fields: [{ role: 'Data', label: 'Amount', format: '#,0' }, { role: 'TrendVisualCategory', label: 'Month', type: 'string' }], rows: values.map((n, i) => ({ p0: n, t0: String(n), p1: 'M' + i, t1: 'M' + i })) }, { area: { width: 170, height }, v: { type: 'cardVisual' }, o: { layout: [{ cellPadding: 0 }], lineTrendVisual: [{ ...line }] } });
+    const svg = /<svg[^>]*width="([\d.]+)" height="([\d.]+)"/.exec(html), paths = [...html.matchAll(/<path d="([^"]*)"([^>]*)>/g)], points = (paths.at(-1)?.[1] ?? '').split(/[MCL]/).slice(1).map(part => part.split(',').slice(-2).map(Number)); // where every piece of the line ends
+    return { html, svg: svg && svg.slice(1).map(Number), paths, points };
+  };
+  const one = [350, 450, 610, 710, 500, 550], two = [554, 480, 406, 623, 452, 378], wrong = [];
+  // The line has the lower half of the card without 16 pixels on every side. Its axis has a step for every 30 pixels and is rounded until it stays as it is.
+  for (const [values, list] of [[one, [[120, 0, 1000], [180, 0, 1000], [200, 200, 800], [300, 200, 800], [320, 300, 800], [400, 300, 800]]], [two, [[180, 0, 1000], [200, 200, 800], [240, 200, 800], [260, 300, 700], [360, 300, 700], [380, 350, 650]]]]) for (const [height, low, high] of list) {
+    const { svg, points } = card(height, values), h = height / 2 - 32; assert.deepEqual(svg, [138, h], `${height} high`); assert.equal(points[0][0], 0);
+    const [from, to] = [values[0], values.at(-1)].map((v, i) => [points.at(-i)[1], h - (v - low) / (high - low) * h]); for (const [got, seen] of [from, to]) if (Math.abs(got - seen) > 0.5) wrong.push(`${height} high: ${got}, in Desktop ${seen}`);
+  }
+  assert.deepEqual(wrong, []);
+  // No area unless the report asks for it, no line in a card that has no room for it, and a line of equal values stands in the middle.
+  assert.equal(card(200, one).paths.length, 1); assert.match(card(200, one, { fillArea: true }).paths[0][2], /fill="[^"]*1[9a][^"]*"/i); assert.equal(card(96, one).paths.length, 0); assert.equal(card(100, one).paths.length, 1);
+  assert.deepEqual(card(200, [5, 5, 5]).points.map(p => p[1]), [34, 34, 34]);
+});

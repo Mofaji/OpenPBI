@@ -1,5 +1,6 @@
 'use client';
 // Card, new card and multi-row card.
+import { scaleLinear } from 'd3-scale';
 import { area as areaShape, curveLinear, curveMonotoneX, curveStep, line as lineShape } from 'd3-shape';
 import { alpha, arrange, DASH, display, font, lineHeight, pick, pt, radius, resource, surface, textHeight, VERTICAL } from './style.js';
 
@@ -55,7 +56,7 @@ function Tiles({ cards, width, height, o, raw, data, theme, report, trend }) {
         if (right || line) return (
           <div key={k} data-i={i} style={{ ...look, flexDirection: right ? 'row' : 'column' }}>
             <div style={{ ...half, overflow: 'hidden' }}><div>{main}</div></div>
-            <div style={{ ...half, justifyContent: 'flex-start', gap: 2, ...(right ? { borderLeft: rule || undefined } : { borderTop: rule || undefined, justifyContent: 'flex-end' }) }}>{right ? extra : <Spark rows={data.rows} at={c} width={w - 32} height={Math.max(16, h / 2 - 30)} color={stroke} line={line} />}</div>
+            <div style={{ ...half, justifyContent: 'flex-start', gap: 2, ...(right ? { borderLeft: rule || undefined } : { borderTop: rule || undefined, justifyContent: 'flex-end', padding: 16 }) }}>{right ? extra : h / 2 - 32 > 17 && <Spark rows={data.rows} at={c} width={w - 32} height={h / 2 - 32} color={stroke} line={line} />}</div>
             {accentBar}
           </div>);
         return (
@@ -91,11 +92,11 @@ export function CardNew(props) {
 }
 
 function Spark({ rows, at, width, height, color, line }) {
-  const all = rows.map(r => r['p' + at]).filter(n => typeof n === 'number'), low = Math.min(0, ...all), high = Math.max(...all, low + 1e-9), curve = { linear: curveLinear, step: curveStep }[line.lineShape] ?? curveMonotoneX;
-  const x = (_, i) => i / (rows.length - 1) * width, y = r => height - 2 - ((r['p' + at] ?? 0) - low) / (high - low) * (height * 0.7), defined = r => typeof r['p' + at] === 'number';
-  return <svg aria-hidden width={width} height={height} style={{ flex: 'none', display: 'block' }}>
-    {line.fillArea !== false && <path d={areaShape().curve(curve).defined(defined).x(x).y0(height).y1(y)(rows)} fill={alpha(color, line.fillAreaTransparency ?? 80)} />}
-    <path d={lineShape().curve(curve).defined(defined).x(x).y(y)(rows)} fill="none" stroke={color} strokeWidth={line.lineWidth ?? 2} strokeDasharray={DASH[line.lineStyle]} /></svg>;
+  const defined = r => typeof r['p' + at] === 'number', all = rows.filter(defined).map(r => r['p' + at]), curve = { linear: curveLinear, step: curveStep }[line.lineShape] ?? curveMonotoneX;
+  const scale = scaleLinear([Math.min(...all), Math.max(...all)], [height, 0]).nice(Math.max(1, Math.floor(height / 30))), x = (_, i) => i / (rows.length - 1) * width, y = r => scale(r['p' + at]); // the axis of Desktop, which does not begin at zero
+  return <svg aria-hidden width={width} height={height} style={{ flex: 'none', display: 'block', overflow: 'visible' }}>
+    {line.fillArea === true && <path d={areaShape().curve(curve).defined(defined).x(x).y0(height).y1(y)(rows)} fill={alpha(color, line.fillAreaTransparency ?? 90)} />}
+    <path d={lineShape().curve(curve).defined(defined).x(x).y(y)(rows)} fill="none" stroke={color} strokeWidth={line.lineWidth ?? 2} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={DASH[line.lineStyle]} /></svg>;
 }
 
 export function MultiRowCard({ o, data, theme, area }) {
