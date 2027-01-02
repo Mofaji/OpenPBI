@@ -472,6 +472,7 @@ function readVisual(v, theme, model, packages) {
     }
     if (-1 in match || (points.length && !perRow && !Object.keys(match).length)) return null;
     const col = selector?.metadata === undefined ? undefined : fields.findIndex(f => f.ref === selector.metadata);
+    if (col === -1) return null; // left over from a field that the visual no longer has
     const formatOf = field => (field.measure ? model.tables.flatMap(t => t.measures ?? []).find(m => m.name === field.measure) : model.tables.find(t => t.name === field.table)?.columns.find(c => c.name === field.column))?.formatString;
     const onField = (field, name) => {
       if (name === '$format') return formatOf(field);

@@ -143,6 +143,18 @@ test('a colour that comes from the data is only a colour, never an address', () 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('what a report still says about a field that a visual no longer has does nothing', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-web-')), put = (file, value) => { const at = path.join(root, 'definition', file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, JSON.stringify(value)); };
+  try {
+    const of = name => ({ field: { Measure: { Expression: { SourceRef: { Entity: 'T' } }, Property: name } }, queryRef: 'T.' + name }), label = (metadata, name) => ({ properties: { value: { expr: of(name).field } }, selector: { data: [{ dataViewWildcard: { matchingOption: 0 } }], metadata, id: 'field-1' } });
+    put('report.json', {}); put('pages/pages.json', { pageOrder: ['p'], activePageName: 'p' }); put('pages/p/page.json', { name: 'p', displayName: 'P', width: 100, height: 100 });
+    put('pages/p/visuals/v/visual.json', { name: 'v', position: { x: 0, y: 0, width: 10, height: 10 }, visual: { visualType: 'cardVisual', query: { queryState: { Data: { projections: [of('Here')] } } }, objects: { referenceLabel: [label('T.Gone', 'Costly'), label('T.Here', 'Small')] } } });
+    const { browser, server } = loadDefinition(root, { tables: [] }), labels = browser.pages[0].visuals[0].o.referenceLabel.filter(e => e.value !== undefined);
+    assert.deepEqual(labels.map(e => e.col), [0]);
+    const asked = JSON.stringify(server); assert.match(asked, /Small/); assert.doesNotMatch(asked, /Costly/); // and its measure is not calculated
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a decomposition tree opens as Desktop saved it, and a page without its own colour takes that of the theme', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openpbi-tree-')), put = (file, value) => { const at = path.join(root, 'definition', file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, JSON.stringify(value)); };
   try {
